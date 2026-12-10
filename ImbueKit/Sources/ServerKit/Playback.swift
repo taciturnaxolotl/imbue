@@ -94,17 +94,25 @@ extension JellyfinClient {
             try await playbackPlan(for: item, maxBitrate: cap, mediaSourceID: mediaSourceID, startPosition: startPosition,
                                    audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex)
         }
+        // A transcode burns picture subtitles in, which slows its start; only do it when the viewer picked one.
+        let transcode = { (cap: Int, original: PlaybackPlan) in
+            let burnsDefault = subtitleStreamIndex == nil && original.defaultSubtitleStream.map(DeviceProfile.isBitmap) == true
+            return try await playbackPlan(for: item, maxBitrate: cap, mediaSourceID: mediaSourceID, startPosition: startPosition,
+                                          audioStreamIndex: audioStreamIndex, subtitleStreamIndex: burnsDefault ? -1 : subtitleStreamIndex)
+        }
         switch quality {
         case .original:
             return try await negotiate(nil)
         case .capped(let megabits):
-            return try await negotiate(megabits * 1_000_000)
+            let original = try await negotiate(nil)
+            guard let bitrate = original.mediaSource.bitrate, bitrate > megabits * 1_000_000 else { return original }
+            return try await transcode(megabits * 1_000_000, original)
         case .auto:
             async let link = try? measureBandwidth()
             let original = try await negotiate(nil)
             guard let link = await link, let bitrate = original.mediaSource.bitrate,
                   link < Double(bitrate) * StreamingQuality.headroom else { return original }
-            return try await negotiate(Int(link * StreamingQuality.linkShare))
+            return try await transcode(Int(link * StreamingQuality.linkShare), original)
         }
     }
 
@@ -192,7 +200,8 @@ struct DeviceProfile: Encodable {
     struct Subtitle: Encodable { let format: String; let method: String }
     struct Transcoding: Encodable {
         let type = "Video"
-        let container = "mp4"
+        // MPEG-TS segments: AVPlayer gives an fMP4 init segment only 3 s, less than a cold server transcode needs.
+        let container = "ts"
         let `protocol` = "hls"
         let context = "Streaming"
         let videoCodec = "hevc,h264"
@@ -207,6 +216,10 @@ struct DeviceProfile: Encodable {
                                     "pgs", "pgssub", "dvdsub", "vobsub", "dvbsub", "dvb_subtitle"]
     static let textSubtitles = ["srt", "subrip", "ass", "ssa", "vtt", "webvtt"]
     static let bitmapSubtitles = ["pgs", "pgssub", "dvdsub", "vobsub", "dvbsub", "dvb_subtitle"]
+
+    static func isBitmap(_ stream: MediaStream) -> Bool {
+        stream.isExternal != true && bitmapSubtitles.contains(stream.codec?.lowercased() ?? "")
+    }
 
     let name = "imbue"
     let maxStreamingBitrate: Int

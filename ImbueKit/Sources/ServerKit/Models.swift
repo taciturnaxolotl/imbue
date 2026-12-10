@@ -186,5 +186,7 @@ public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
     public var audioSpatialFormat: String?
 
     public var id: Int { index }
+    /// Embedded picture subtitles (PGS, VobSub, DVB), which a transcode has to burn in.
+    public var isBitmapSubtitle: Bool { DeviceProfile.isBitmap(self) }
     public var label: String { displayTitle ?? title ?? language ?? codec ?? "Track \(index)" }
 }

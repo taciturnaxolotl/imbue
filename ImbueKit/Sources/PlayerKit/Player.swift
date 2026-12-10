@@ -82,7 +82,7 @@ public final class Player {
     public func select(subtitle stream: MediaStream?) {
         guard let plan else { return }
         // A transcode burns picture subtitles into the video, so changing one means a new transcode.
-        if plan.method == .transcode, [stream, subtitleStream].contains(where: { $0.map(Self.isBitmap) ?? false }) {
+        if plan.method == .transcode, [stream, subtitleStream].contains(where: { $0?.isBitmapSubtitle ?? false }) {
             return renegotiate(audio: audioStream, subtitle: stream)
         }
         if let stream {
@@ -106,10 +106,6 @@ public final class Player {
                 audioStreamIndex: audio?.index, subtitleStreamIndex: subtitle?.index ?? -1) else { return }
             try? await play(next, reportingTo: session.client, settings: session.settings)
         }
-    }
-
-    private static func isBitmap(_ stream: MediaStream) -> Bool {
-        stream.isExternal != true && ["pgssub", "pgs", "dvdsub", "vobsub", "dvbsub", "dvb_subtitle"].contains(stream.codec?.lowercased() ?? "")
     }
 
     public func skip(by seconds: Double) {
