@@ -83,26 +83,29 @@ public struct SubtitleOverlay: View {
             .position(x: frame.midX, y: frame.midY)
     }
 
+    /// Text sits in the picture by its ASS numpad alignment (2, bottom centre, by default) or at its `\pos` anchor.
+    @ViewBuilder
     private func caption(_ text: AttributedString, placement: SubtitleTextPlacement?, in video: CGRect) -> some View {
         let alignment = placement?.alignment ?? 2
         let column = (alignment - 1) % 3
         let row = (alignment - 1) / 3   // 0 bottom, 1 middle, 2 top
         let margin = video.height * 0.06
-        let anchor = placement?.position.map { CGPoint(x: video.minX + $0.x * video.width, y: video.minY + $0.y * video.height) }
-            ?? CGPoint(x: [video.minX + margin, video.midX, video.maxX - margin][column],
-                       y: [video.maxY - margin, video.midY, video.minY + margin][row])
-
-        return Text(text)
+        let label = Text(text)
             .font(.system(size: max(14, video.height * 0.05 * settings.subtitleScale), weight: .medium))
             .multilineTextAlignment([.leading, .center, .trailing][column])
             .foregroundStyle(.white)
             .shadow(color: .black, radius: 0, x: 1, y: 1)
             .shadow(color: .black.opacity(0.8), radius: 3)
-            .frame(width: video.width * 0.9)
+            .frame(maxWidth: video.width * 0.9)
             .fixedSize(horizontal: false, vertical: true)
-            .alignmentGuide(.leading) { $0.width * [0, 0.5, 1][column] }
-            .alignmentGuide(.top) { $0.height * [1, 0.5, 0][row] }
-            .offset(x: anchor.x, y: anchor.y)
+        if let anchor = placement?.position {
+            label.position(x: video.minX + anchor.x * video.width, y: video.minY + anchor.y * video.height)
+        } else {
+            label
+                .frame(width: video.width - 2 * margin, height: video.height - 2 * margin,
+                       alignment: Alignment(horizontal: [.leading, .center, .trailing][column], vertical: [.bottom, .center, .top][row]))
+                .position(x: video.midX, y: video.midY)
+        }
     }
 
     static func attributed(_ runs: [SubtitleTextRun]) -> AttributedString {
