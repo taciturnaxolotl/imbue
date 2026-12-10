@@ -1,11 +1,22 @@
+import AVFoundation
 import AetherEngine
+import Combine
 import SwiftUI
 
 /// Draws the engine's subtitle cues over the picture, timed against the displayed frame.
 public struct SubtitleOverlay: View {
-    @ObservedObject private var engine: AetherEngine
+    private let engine: AetherEngine
     @ObservedObject private var clock: PlaybackClock
     private let settings: PlayerSettings
+    @State private var cues: [SubtitleCue] = []
+    @State private var isHDR = false
+    @State private var picture = Picture()
+
+    /// What the overlay needs to know about the frame: its displayed shape and its coded size.
+    struct Picture: Equatable {
+        var presentation: CGSize = .zero
+        var coded: CGSize = .zero
+    }
 
     public init(engine: AetherEngine, settings: PlayerSettings) {
         self.engine = engine
@@ -15,11 +26,12 @@ public struct SubtitleOverlay: View {
 
     public var body: some View {
         GeometryReader { geometry in
-            let video = videoRect(in: geometry.size)
+            let video = PictureFillGeometry.fitPlane(presentationSize: picture.presentation, bounds: geometry.size)
+                ?? CGRect(origin: .zero, size: geometry.size)
             let now = clock.sourceTime
             ZStack(alignment: .topLeading) {
                 Color.clear
-                ForEach(engine.subtitleCues.filter { $0.startTime <= now && now < $0.endTime }) { cue in
+                ForEach(cues.filter { $0.startTime <= now && now < $0.endTime }) { cue in
                     switch cue.body {
                     case .image(let image):
                         bitmap(image, in: video)
@@ -32,29 +44,42 @@ public struct SubtitleOverlay: View {
             }
         }
         .allowsHitTesting(false)
+        .onReceive(engine.$subtitleCues) { cues = $0 }
+        .onReceive(engine.$videoFormat) { isHDR = $0 != .sdr }
+        .onReceive(pictureChanges) { picture = $0 }
     }
 
-    /// The aspect-fit rectangle the picture occupies.
-    private func videoRect(in bounds: CGSize) -> CGRect {
-        let source = engine.softwareDisplaySize ?? CGSize(width: Int(engine.sourceVideoWidth), height: Int(engine.sourceVideoHeight))
-        guard source.width > 0, source.height > 0 else { return CGRect(origin: .zero, size: bounds) }
-        let scale = min(bounds.width / source.width, bounds.height / source.height)
-        let size = CGSize(width: source.width * scale, height: source.height * scale)
-        return CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+    /// The software route reports its displayed size; the native route's comes from the AVPlayer item.
+    private var pictureChanges: AnyPublisher<Picture, Never> {
+        let native = engine.$currentAVPlayerItem
+            .map { item in item?.publisher(for: \.presentationSize).eraseToAnyPublisher() ?? Just(.zero).eraseToAnyPublisher() }
+            .switchToLatest()
+        return engine.$softwareDisplaySize
+            .combineLatest(native, engine.$sourceVideoWidth, engine.$sourceVideoHeight)
+            .map { software, native, width, height in
+                let coded = CGSize(width: Int(width), height: Int(height))
+                let presentation = software ?? (native.width > 0 ? native : coded)
+                return Picture(presentation: presentation, coded: coded)
+            }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .eraseToAnyPublisher()
     }
 
     private func bitmap(_ image: SubtitleImage, in video: CGRect) -> some View {
-        // The cue's canvas maps width-aligned and centred onto the picture.
-        let canvas = image.canvasSize
-        let height = canvas.width > 0 ? video.width * canvas.height / canvas.width : video.height
-        let frame = CGRect(x: video.minX + image.position.minX * video.width,
-                           y: video.midY - height / 2 + image.position.minY * height,
-                           width: image.position.width * video.width,
-                           height: image.position.height * height)
+        // The canvas maps width-aligned and centred onto the coded frame, which then scales per axis onto the picture.
+        let coded = picture.coded.width > 0 ? picture.coded : video.size
+        let canvas = image.canvasSize.width > 0 ? image.canvasSize : coded
+        let canvasHeight = coded.width * canvas.height / canvas.width
+        let scale = CGSize(width: video.width / coded.width, height: video.height / coded.height)
+        let frame = CGRect(x: video.minX + image.position.minX * coded.width * scale.width,
+                           y: video.midY + (image.position.minY * canvasHeight - canvasHeight / 2) * scale.height,
+                           width: image.position.width * coded.width * scale.width,
+                           height: image.position.height * canvasHeight * scale.height)
         return Image(decorative: image.cgImage, scale: 1)
             .resizable()
             .frame(width: frame.width, height: frame.height)
-            .opacity(engine.videoFormat == .sdr ? 1 : settings.hdrBitmapSubtitleOpacity)
+            .opacity(isHDR ? settings.hdrBitmapSubtitleOpacity : 1)
             .position(x: frame.midX, y: frame.midY)
     }
 

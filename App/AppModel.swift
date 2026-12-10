@@ -14,6 +14,7 @@ final class AppModel {
     /// Bumped when playback ends so browse screens refetch watch state.
     var libraryRevision = 0
     let player: Player
+    @ObservationIgnored private var playTask: Task<Void, Never>?
     var settings = PlayerSettings.load() {
         didSet { settings.save() }
     }
@@ -43,15 +44,17 @@ final class AppModel {
     }
 
     /// Fetches a fresh plan (so resume points and streams are current) and starts playback.
-    /// `from` overrides the server's resume point; pass 0 to start over.
+    /// `from` overrides the server's resume point; pass 0 to start over. A newer request cancels an older one.
     func play(_ item: Item, from start: TimeInterval? = nil) {
         guard let client else { return }
-        Task {
+        playTask?.cancel()
+        playTask = Task {
             do {
                 let plan = try await client.playbackPlan(for: item, startPosition: start)
+                try Task.checkCancellation()
                 try await player.play(plan, reportingTo: client, settings: settings)
-            } catch is CancellationError {
             } catch {
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
                 player.stop()
                 playbackError = error.localizedDescription
             }

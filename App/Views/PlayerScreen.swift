@@ -7,6 +7,9 @@ struct PlayerScreen: View {
     @Environment(AppModel.self) private var model
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
+    #if os(tvOS)
+    @FocusState private var videoFocused: Bool
+    #endif
 
     var body: some View {
         let engine = model.player.engine
@@ -17,27 +20,41 @@ struct PlayerScreen: View {
             if model.settings.showsDiagnostics {
                 Diagnostics(engine: engine).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            PlayerChrome(engine: engine, clock: engine.clock, visible: controlsVisible, poke: poke)
+            #if os(tvOS)
+            remoteTarget
+            #endif
+            PlayerChrome(engine: engine, visible: controlsVisible, poke: poke, holdOpen: holdOpen)
         }
         .persistentSystemOverlays(.hidden)
         #if os(iOS)
         .statusBarHidden(!controlsVisible)
         .onTapGesture { controlsVisible ? hide() : poke() }
         #else
-        .onPlayPauseCommand { engine.togglePlayPause(); poke() }
-        .onMoveCommand { direction in
-            switch direction {
-            case .left: skip(-10)
-            case .right: skip(30)
-            default: poke()
-            }
-        }
         .onExitCommand { controlsVisible ? hide() : model.player.stop() }
         #endif
         .onAppear(perform: poke)
     }
 
-    /// Shows the controls and hides them again after a few idle seconds.
+    #if os(tvOS)
+    /// Holds focus while the controls are hidden, so the remote's swipes and clicks always land somewhere.
+    /// Play/pause is left to the engine's remote command handling.
+    private var remoteTarget: some View {
+        Color.clear
+            .focusable(!controlsVisible)
+            .focused($videoFocused)
+            .onMoveCommand { direction in
+                switch direction {
+                case .left: model.player.skip(by: -10)
+                case .right: model.player.skip(by: 30)
+                default: poke()
+                }
+            }
+            .onTapGesture(perform: poke)
+            .onChange(of: controlsVisible) { _, visible in videoFocused = !visible }
+    }
+    #endif
+
+    /// Shows the controls and hides them again after a few idle seconds of playback.
     private func poke() {
         controlsVisible = true
         hideTask?.cancel()
@@ -48,25 +65,24 @@ struct PlayerScreen: View {
         }
     }
 
+    /// Keeps the controls up (a menu is open) until the viewer taps the picture.
+    private func holdOpen() {
+        controlsVisible = true
+        hideTask?.cancel()
+    }
+
     private func hide() {
         hideTask?.cancel()
         withAnimation { controlsVisible = false }
-    }
-
-    private func skip(_ seconds: Double) {
-        let engine = model.player.engine
-        Task { await engine.seek(to: max(0, engine.clock.currentTime + seconds)) }
-        poke()
     }
 }
 
 private struct PlayerChrome: View {
     @Environment(AppModel.self) private var model
     @ObservedObject var engine: AetherEngine
-    @ObservedObject var clock: PlaybackClock
     let visible: Bool
     let poke: () -> Void
-    @State private var scrub: Double?
+    let holdOpen: () -> Void
 
     var body: some View {
         ZStack {
@@ -82,10 +98,14 @@ private struct PlayerChrome: View {
                     transport
                     Spacer()
                     #endif
-                    timeline
+                    Timeline(engine: engine, clock: engine.clock, poke: poke)
                 }
                 .padding()
-                .background { LinearGradient(colors: [.black.opacity(0.6), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom).ignoresSafeArea() }
+                .background {
+                    LinearGradient(colors: [.black.opacity(0.6), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
                 .transition(.opacity)
             }
         }
@@ -100,68 +120,71 @@ private struct PlayerChrome: View {
         }
     }
 
-    private var title: (String, String?) {
-        guard let item = model.player.plan?.item else { return ("", nil) }
-        return item.seriesName.map { ($0, [item.episodeLabel, item.name].compactMap { $0 }.joined(separator: " · ")) } ?? (item.name, nil)
-    }
-
     private var topBar: some View {
-        HStack(alignment: .top) {
+        let item = model.player.plan?.item
+        return HStack(alignment: .top) {
             #if os(iOS)
             Button { model.player.stop() } label: { Image(systemName: "xmark").font(.title2.bold()).padding(8) }
             #endif
             VStack(alignment: .leading) {
-                Text(title.0).font(.headline)
-                if let subtitle = title.1 { Text(subtitle).font(.subheadline).foregroundStyle(.white.opacity(0.8)) }
+                Text(item?.seriesName ?? item?.name ?? "").font(.headline)
+                if item?.seriesName != nil, let item {
+                    Text([item.episodeLabel, item.name].compactMap { $0 }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                }
             }
             Spacer()
-            TrackMenus(player: model.player, poke: poke)
+            TrackMenus(player: model.player, opened: holdOpen)
         }
     }
 
     #if os(iOS)
     private var transport: some View {
         HStack(spacing: 48) {
-            Button { seek(by: -10) } label: { Image(systemName: "gobackward.10") }
+            Button { model.player.skip(by: -10); poke() } label: { Image(systemName: "gobackward.10") }
             Button { engine.togglePlayPause(); poke() } label: {
                 Image(systemName: engine.state == .playing ? "pause.fill" : "play.fill").font(.system(size: 44))
             }
-            Button { seek(by: 30) } label: { Image(systemName: "goforward.30") }
+            Button { model.player.skip(by: 30); poke() } label: { Image(systemName: "goforward.30") }
         }
         .font(.system(size: 30))
         .opacity(busy ? 0 : 1)
     }
     #endif
+}
 
-    private var timeline: some View {
+/// The only part of the chrome that follows the ~10 Hz clock, so the rest doesn't re-render with it.
+private struct Timeline: View {
+    let engine: AetherEngine
+    @ObservedObject var clock: PlaybackClock
+    let poke: () -> Void
+    @State private var scrub: Double?
+
+    var body: some View {
+        let duration = max(engine.duration, 1)
+        let position = scrub ?? clock.currentTime
         VStack(spacing: 4) {
             #if os(iOS)
-            Slider(value: Binding(get: { scrub ?? clock.currentTime }, set: { scrub = $0; poke() }),
-                   in: 0...max(engine.duration, 1)) { editing in
+            Slider(value: Binding(get: { position }, set: { scrub = $0; poke() }), in: 0...duration) { editing in
                 guard !editing, let target = scrub else { return }
                 Task { await engine.seek(to: target); scrub = nil }
             }
             #else
-            ProgressView(value: min(clock.currentTime, engine.duration), total: max(engine.duration, 1))
+            ProgressView(value: min(position, duration), total: duration)
             #endif
             HStack {
-                Text(formatTime(scrub ?? clock.currentTime))
+                Text(formatTime(position))
                 Spacer()
-                Text("-" + formatTime(max(0, engine.duration - (scrub ?? clock.currentTime))))
+                Text("-" + formatTime(max(0, engine.duration - position)))
             }
             .font(.caption.monospacedDigit())
         }
-    }
-
-    private func seek(by seconds: Double) {
-        Task { await engine.seek(to: max(0, clock.currentTime + seconds)) }
-        poke()
     }
 }
 
 private struct TrackMenus: View {
     let player: Player
-    let poke: () -> Void
+    let opened: () -> Void
 
     var body: some View {
         let source = player.plan?.mediaSource
@@ -174,6 +197,7 @@ private struct TrackMenus: View {
                 } label: {
                     Image(systemName: "waveform.circle").font(.title2)
                 }
+                .simultaneousGesture(TapGesture().onEnded(opened))
             }
             if let subtitles = source?.streams(.subtitle), !subtitles.isEmpty {
                 Menu {
@@ -184,9 +208,9 @@ private struct TrackMenus: View {
                 } label: {
                     Image(systemName: player.subtitleStream == nil ? "captions.bubble" : "captions.bubble.fill").font(.title2)
                 }
+                .simultaneousGesture(TapGesture().onEnded(opened))
             }
         }
-        .onTapGesture(perform: poke)
     }
 }
 

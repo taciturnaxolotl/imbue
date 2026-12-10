@@ -1,8 +1,13 @@
 import AetherEngine
 import Combine
+import AVFoundation
 import Foundation
 import MediaPlayer
 import ServerKit
+#if os(tvOS)
+import AVKit
+import UIKit
+#endif
 
 /// The app's one engine, and the bridge between a Jellyfin `PlaybackPlan` and it: picks load options,
 /// maps Jellyfin stream indices onto engine tracks, and reports progress back to the server.
@@ -14,36 +19,36 @@ public final class Player {
     public private(set) var audioStream: MediaStream?
     public private(set) var subtitleStream: MediaStream?
 
-    @ObservationIgnored private var client: JellyfinClient?
-    @ObservationIgnored private var heartbeat: Task<Void, Never>?
+    @ObservationIgnored private var reporter: PlaybackReporter?
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
 
     public init() throws {
         EngineLogFile.install()
         engine = try AetherEngine()
         engine.nativeAudioSessionActivationEnabled = true
+        engine.deactivatesAudioSessionOnStop = true
         engine.ownsVideoNowPlayingSession = true
         engine.ownsVideoNowPlayingCommands = true
         engine.ownsSoftwareNowPlaying = true
 
-        engine.$state.removeDuplicates().dropFirst().sink { [weak self] state in
+        // `$state` publishes in willSet, so the new state is passed along rather than re-read.
+        engine.$state.removeDuplicates().sink { [weak self] state in
             switch state {
-            case .playing, .paused: self?.report(.progress)
-            case .ended: self?.finish()
+            case .playing, .paused: self?.reportProgress(isPaused: state == .paused)
+            case .ended: self?.stop()
             default: break
             }
         }.store(in: &subscriptions)
 
         engine.seekEvents.sink { [weak self] event in
-            if case .landed = event.outcome { self?.report(.progress) }
+            if case .landed = event.outcome { self?.reportProgress() }
         }.store(in: &subscriptions)
     }
 
     /// Loads and starts the plan. Throws the engine's load error; a `CancellationError` means a newer load replaced this one.
     public func play(_ plan: PlaybackPlan, reportingTo client: JellyfinClient, settings: PlayerSettings) async throws {
-        finish()
+        endReporting()
         self.plan = plan
-        self.client = client
         audioStream = plan.defaultAudioStream
         subtitleStream = plan.defaultSubtitleStream
 
@@ -54,53 +59,55 @@ public final class Player {
             options: options(for: plan, settings: settings),
             audioSourceStreamIndex: audioStream.flatMap { plan.engineTrackID(for: $0) }.map(Int32.init)
         )
+        guard self.plan?.item.id == plan.item.id, reporter == nil else { return }
 
-        report(.start)
-        heartbeat = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                guard !Task.isCancelled else { return }
-                self?.report(.progress)
-            }
-        }
+        let reporter = PlaybackReporter(client: client, start: snapshot())
+        reporter.beat { [weak self] in self?.snapshot() }
+        self.reporter = reporter
     }
 
     public func select(audio stream: MediaStream) {
-        guard let plan, let id = plan.engineTrackID(for: stream) else { return }
+        guard let id = plan?.engineTrackID(for: stream) else { return }
         audioStream = stream
         engine.selectAudioTrack(index: id)
-        report(.progress)
+        reportProgress()
     }
 
     public func select(subtitle stream: MediaStream?) {
-        subtitleStream = stream
-        if let stream, let id = plan?.engineTrackID(for: stream) {
+        if let stream {
+            guard let id = plan?.engineTrackID(for: stream) else { return }
             engine.selectSubtitleTrack(index: id)
         } else {
             engine.clearSubtitle()
         }
-        report(.progress)
+        subtitleStream = stream
+        reportProgress()
+    }
+
+    public func skip(by seconds: Double) {
+        let target = max(0, engine.clock.currentTime + seconds)
+        Task { await engine.seek(to: target) }
     }
 
     /// Ends the session, telling the server where the viewer stopped.
     public func stop() {
-        finish()
+        endReporting()
+        plan = nil
         engine.stop()
     }
 
-    private func finish() {
-        heartbeat?.cancel()
-        heartbeat = nil
-        report(.stop)
-        plan = nil
-        client = nil
+    private func endReporting() {
+        if let reporter { reporter.stop(snapshot()) }
+        reporter = nil
     }
 
-    private func report(_ kind: PlaybackProgress.Kind) {
-        guard let plan, let client else { return }
-        let progress = PlaybackProgress(plan: plan, position: engine.clock.currentTime, isPaused: engine.state != .playing,
-                                        audioStreamIndex: audioStream?.index, subtitleStreamIndex: subtitleStream?.index)
-        Task { try? await client.report(kind, progress) }
+    private func reportProgress(isPaused: Bool? = nil) {
+        reporter?.progress(snapshot(isPaused: isPaused))
+    }
+
+    private func snapshot(isPaused: Bool? = nil) -> PlaybackProgress {
+        PlaybackProgress(plan: plan!, position: engine.clock.currentTime, isPaused: isPaused ?? (engine.state != .playing),
+                         audioStreamIndex: audioStream?.index, subtitleStreamIndex: subtitleStream?.index)
     }
 
     private func options(for plan: PlaybackPlan, settings: PlayerSettings) -> LoadOptions {
@@ -108,12 +115,15 @@ public final class Player {
         options.httpHeaders = plan.headers
         options.audioBridgeMode = settings.losslessAudio ? .lossless : .surroundCompat
         options.dolbyVisionHandling = settings.convertDolbyVisionProfile7 ? .automatic : .baseLayerOnlyForProfile7
-        options.confirmAtmos = true
         options.prepareNativeSubtitles = true
         options.externalSubtitles = plan.sidecarSubtitles.map {
             ExternalSubtitleTrack(url: $0.url, name: $0.name, language: $0.language, httpHeaders: plan.headers)
         }
         options.initialSubtitleTrackID = subtitleStream.flatMap { plan.engineTrackID(for: $0) }
+        #if os(tvOS)
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        options.matchContentEnabled = window?.avDisplayManager.isDisplayCriteriaMatchingEnabled ?? true
+        #endif
         return options
     }
 
