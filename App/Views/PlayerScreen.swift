@@ -17,18 +17,18 @@ private struct RouteSwitch: View {
     @ObservedObject var engine: AetherEngine
 
     var body: some View {
-        if engine.videoRoute != .software, let player = engine.currentAVPlayer {
+        if engine.videoRoute == .software {
+            CustomPlayer()
+        } else {
             ZStack {
                 Color.black.ignoresSafeArea()
-                SystemPlayer(engine: engine, player: player) { model.player.stop() }
+                SystemPlayer(engine: engine) { model.player.stop() }
             }
-        } else {
-            CustomPlayer()
         }
     }
 }
 
-/// Our own chrome, for the software route and while a load hasn't picked a route yet.
+/// Our own chrome, for the software route, where there is no AVPlayer for AVKit to show.
 private struct CustomPlayer: View {
     @Environment(AppModel.self) private var model
     @State private var controlsVisible = true

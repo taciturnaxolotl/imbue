@@ -1,89 +1,134 @@
 import AVKit
 import AetherEngine
+import Combine
 import SwiftUI
 
-/// Apple's own player screen for the native route: system scrubber with thumbnails, track menus,
+/// Apple's own player screen for the AVPlayer routes: system scrubber with thumbnails, track menus,
 /// subtitles, PiP, AirPlay and the tvOS info panel. Presented modally so it keeps its own close
-/// control; dismissing it ends playback. Subtitles are the engine's native renditions, drawn by AVKit.
+/// control. It lives for the whole session and follows the engine's AVPlayer across reloads; only
+/// a close by the viewer ends playback. Subtitles are the engine's native renditions, drawn by AVKit.
 struct SystemPlayer: UIViewControllerRepresentable {
     let engine: AetherEngine
-    let player: AVPlayer
     let onClose: () -> Void
 
     func makeUIViewController(context: Context) -> Presenter {
-        Presenter()
+        Presenter(controller: Controller(engine: engine, onClose: onClose))
     }
 
-    func updateUIViewController(_ presenter: Presenter, context: Context) {
-        presenter.show(player: player, engine: engine, onClose: onClose)
+    func updateUIViewController(_ presenter: Presenter, context: Context) {}
+
+    /// Leaving this route (the engine moved to software decode) hands the screen back without ending playback.
+    static func dismantleUIViewController(_ presenter: Presenter, coordinator: ()) {
+        presenter.controller.leave()
     }
 
     final class Presenter: UIViewController {
-        private var controller: Controller?
-        private var pending: (() -> Void)?
+        let controller: Controller
 
-        func show(player: AVPlayer, engine: AetherEngine, onClose: @escaping () -> Void) {
-            if let controller {
-                if controller.player !== player { controller.player = player }
-                return
-            }
-            let controller = Controller()
-            controller.player = player
-            controller.engine = engine
-            controller.onClose = onClose
-            controller.modalPresentationStyle = .fullScreen
-            #if os(tvOS)
-            controller.appliesPreferredDisplayCriteriaAutomatically = false
-            #endif
+        init(controller: Controller) {
             self.controller = controller
-            engine.setNativeSubtitleRendering(engine.isSubtitleActive)
-            pending = { [weak self] in self?.present(controller, animated: false) }
-            if view.window != nil { presentPending() }
+            super.init(nibName: nil, bundle: nil)
+            controller.presenter = self
         }
+
+        required init?(coder: NSCoder) { fatalError() }
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            presentPending()
+            present()
         }
 
-        private func presentPending() {
-            pending?()
-            pending = nil
+        func present(completion: (() -> Void)? = nil) {
+            guard controller.presentingViewController == nil, view.window != nil else { return completion?() ?? () }
+            present(controller, animated: false, completion: completion)
         }
     }
 
     final class Controller: AVPlayerViewController, @preconcurrency AVPlayerViewControllerDelegate {
-        weak var engine: AetherEngine?
-        var onClose: (() -> Void)?
+        private let engine: AetherEngine
+        private let onClose: () -> Void
+        weak var presenter: Presenter?
+        private var leaving = false
+        private var subscriptions: Set<AnyCancellable> = []
+
+        init(engine: AetherEngine, onClose: @escaping () -> Void) {
+            self.engine = engine
+            self.onClose = onClose
+            super.init(nibName: nil, bundle: nil)
+            modalPresentationStyle = .fullScreen
+            delegate = self
+            #if os(tvOS)
+            appliesPreferredDisplayCriteriaAutomatically = false
+            #endif
+            engine.$currentAVPlayer.receive(on: RunLoop.main).sink { [weak self] player in
+                self?.player = player
+            }.store(in: &subscriptions)
+            // Each load starts with the renditions deselected; AVKit draws whichever subtitle the engine has on.
+            engine.$currentAVPlayerItem.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak engine] _ in
+                engine?.setNativeSubtitleRendering(true)
+            }.store(in: &subscriptions)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
 
         override func viewDidLoad() {
             super.viewDidLoad()
-            delegate = self
+            let cover = UIHostingController(rootView: LoadingCover(engine: engine))
+            cover.view.backgroundColor = .clear
+            cover.view.frame = contentOverlayView?.bounds ?? .zero
+            cover.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addChild(cover)
+            contentOverlayView?.addSubview(cover.view)
+            cover.didMove(toParent: self)
+        }
+
+        func leave() {
+            leaving = true
+            dismiss(animated: false)
         }
 
         override func viewDidDisappear(_ animated: Bool) {
             super.viewDidDisappear(animated)
-            // Going into PiP also dismisses the controller; only a real close ends playback.
-            if isBeingDismissed, engine?.pictureInPictureActive != true { onClose?() }
-        }
-
-        func playerViewControllerWillStartPictureInPicture(_ controller: AVPlayerViewController) {
-            engine?.pictureInPictureActive = true
-        }
-
-        func playerViewControllerDidStopPictureInPicture(_ controller: AVPlayerViewController) {
-            engine?.pictureInPictureActive = false
+            // PiP also takes the controller off screen; only the viewer's close ends playback.
+            if isBeingDismissed, !leaving, !engine.pictureInPictureActive { onClose() }
         }
 
         #if os(iOS)
-        /// Stay on screen behind the PiP window, so returning from it needs no re-presentation.
         func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ controller: AVPlayerViewController) -> Bool {
             false
         }
         #endif
 
+        func playerViewControllerWillStartPictureInPicture(_ controller: AVPlayerViewController) {
+            engine.pictureInPictureActive = true
+        }
+
+        func playerViewControllerDidStopPictureInPicture(_ controller: AVPlayerViewController) {
+            engine.pictureInPictureActive = false
+            // Closed from the PiP window itself, without coming back to the full screen.
+            if presentingViewController == nil { onClose() }
+        }
+
         func playerViewController(_ controller: AVPlayerViewController, failedToStartPictureInPictureWithError error: any Error) {
-            engine?.pictureInPictureActive = false
+            engine.pictureInPictureActive = false
+        }
+
+        func playerViewController(_ controller: AVPlayerViewController,
+                                  restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+            guard let presenter else { return completion(false) }
+            presenter.present { completion(true) }
+        }
+    }
+}
+
+/// A spinner over the picture until the first frame is up, since a load can take a while on a slow link.
+private struct LoadingCover: View {
+    @ObservedObject var engine: AetherEngine
+
+    var body: some View {
+        if !engine.hasFirstFrameReadyForDisplay {
+            ProgressView().controlSize(.large).tint(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
