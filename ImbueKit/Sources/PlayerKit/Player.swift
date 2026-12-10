@@ -70,8 +70,14 @@ public final class Player {
         subtitleStream = plan.subtitleStream
 
         EngineLog.emit("[imbue] loading \(plan.delivery) at \(plan.startPosition ?? 0)s", category: .engine)
-        engine.setNowPlayingInfo(Self.nowPlayingInfo(for: plan.item))
-        engine.setExternalMetadata(Self.metadata(for: plan.item))
+        engine.setNowPlayingInfo(NowPlaying.info(for: plan.item, artwork: nil))
+        engine.setExternalMetadata(NowPlaying.metadata(for: plan.item, artwork: nil))
+        Task { [weak self] in
+            let artwork = await NowPlaying.artwork(for: plan.item, from: client)
+            guard let self, artwork != nil, self.plan?.item.id == plan.item.id else { return }
+            engine.setNowPlayingInfo(NowPlaying.info(for: plan.item, artwork: artwork))
+            engine.setExternalMetadata(NowPlaying.metadata(for: plan.item, artwork: artwork))
+        }
         try await engine.load(
             url: plan.streamURL,
             startPosition: plan.startPosition,
@@ -190,29 +196,5 @@ public final class Player {
         options.matchContentEnabled = window?.avDisplayManager.isDisplayCriteriaMatchingEnabled ?? true
         #endif
         return options
-    }
-
-    private static func metadata(for item: Item) -> [AVMetadataItem] {
-        func entry(_ identifier: AVMetadataIdentifier, _ value: String?) -> AVMetadataItem? {
-            guard let value else { return nil }
-            let entry = AVMutableMetadataItem()
-            entry.identifier = identifier
-            entry.value = value as NSString
-            entry.extendedLanguageTag = "und"
-            return entry
-        }
-        return [
-            entry(.commonIdentifierTitle, item.seriesName ?? item.name),
-            entry(.iTunesMetadataTrackSubTitle, item.seriesName == nil ? nil : [item.episodeLabel, item.name].compactMap { $0 }.joined(separator: " · ")),
-            entry(.commonIdentifierDescription, item.overview),
-        ].compactMap { $0 }
-    }
-
-    private static func nowPlayingInfo(for item: Item) -> [String: Any] {
-        var info: [String: Any] = [MPMediaItemPropertyTitle: item.name]
-        if let series = item.seriesName {
-            info[MPMediaItemPropertyArtist] = [series, item.episodeLabel].compactMap { $0 }.joined(separator: " · ")
-        }
-        return info
     }
 }
