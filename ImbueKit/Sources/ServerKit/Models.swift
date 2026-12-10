@@ -76,6 +76,12 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
 
         public var isTV: Bool { [.episode, .series, .season].contains(self) }
 
+        /// Episodes and seasons, which have a series above them.
+        public var belongsToSeries: Bool { self == .episode || self == .season }
+
+        /// Titles the server can suggest alike ones for.
+        public var hasSimilar: Bool { [.movie, .series, .video].contains(self) }
+
         /// Playable things and shows get a detail page; containers get a grid.
         public var hasDetailPage: Bool { isPlayable || self == .series || self == .season }
     }
@@ -158,6 +164,9 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
         if type == .series || type == .season { return (userData?.unplayedItemCount ?? 0) > 0 && userData?.playedPercentage == nil }
         return type.isPlayable && userData?.played != true && userData?.resumePosition == nil
     }
+
+    /// Season 0, where servers file a show's extras.
+    public var isSpecials: Bool { type == .season && indexNumber == 0 }
 
     /// Whether the item has art of its own of this kind, without the parent fallbacks `imageURL` makes.
     public func hasImage(_ kind: ImageKind) -> Bool {

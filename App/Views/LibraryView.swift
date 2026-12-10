@@ -4,12 +4,13 @@ import SwiftUI
 /// A paged poster grid of a library, collection or folder.
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.client) private var client
     let parent: Item
     @State private var items: [Item] = []
     @State private var total: Int?
     @State private var sort: ItemQuery.Sort = .name
     @State private var loadedSort: ItemQuery.Sort?
-    @State private var error: String?
+    @State private var error: (any Error)?
 
     private let pageSize = 60
 
@@ -31,19 +32,11 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                LazyVGrid(columns: gridColumns(.poster), spacing: 20) {
-                    ForEach(items) { item in
-                        PosterCard(item: item, width: nil)
-                    }
+                CardGrid {
+                    ForEach(items) { ItemCard(item: $0, width: nil) }
                 }
-                .padding(.horizontal, Metrics.screenPadding)
-                .padding(.vertical, 12)
                 if let error {
-                    VStack(spacing: 8) {
-                        Text(error).foregroundStyle(.secondary)
-                        Button("Try Again") { self.error = nil }
-                    }
-                    .padding()
+                    LoadFailure(error: error) { self.error = nil }
                 } else if hasMore {
                     // Lazily created as the grid runs out, which pulls the next page.
                     ProgressView()
@@ -53,7 +46,7 @@ struct LibraryView: View {
             }
         }
         .overlay {
-            if total == 0 { ContentUnavailableView("Nothing here", systemImage: "tray") }
+            if total == 0 { NothingHere() }
         }
         .navigationTitle(parent.name)
         .toolbar {
@@ -84,7 +77,7 @@ struct LibraryView: View {
 
     /// Appends the page after what's loaded, dropping it if the sort or list changed while it was in flight.
     private func loadNextPage() async {
-        guard let client = model.client, hasMore, error == nil else { return }
+        guard hasMore, error == nil else { return }
         let sort = sort
         let start = items.count
         do {
@@ -95,13 +88,13 @@ struct LibraryView: View {
             loadedSort = sort
         } catch {
             guard !Task.isCancelled, sort == self.sort else { return }
-            self.error = error.localizedDescription
+            self.error = error
         }
     }
 
     /// Refetches what's already on screen in one request so watch state updates without losing the scroll position.
     private func refreshLoaded() async {
-        guard let client = model.client, !items.isEmpty, loadedSort == sort else { return }
+        guard !items.isEmpty, loadedSort == sort else { return }
         let sort = sort
         let count = items.count
         guard let page = try? await client.items(query(start: 0, limit: count)),

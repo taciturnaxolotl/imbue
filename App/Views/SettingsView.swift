@@ -4,16 +4,15 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.client) private var client
 
     var body: some View {
         @Bindable var model = model
         Form {
-            if let session = model.client?.session {
-                Section("Account") {
-                    LabeledContent("Server", value: session.serverName)
-                    LabeledContent("User", value: session.user.name)
-                    Button("Sign out", role: .destructive) { model.signOut() }
-                }
+            Section("Account") {
+                LabeledContent("Server", value: client.session.serverName)
+                LabeledContent("User", value: client.session.user.name)
+                Button("Sign out", role: .destructive) { model.signOut() }
             }
             Section {
                 Picker("Streaming quality", selection: $model.settings.streamingQuality) {

@@ -2,21 +2,27 @@ import CoreGraphics
 
 /// Every per-platform size the browse UI uses, so tvOS and iOS differ in one place.
 enum Metrics {
+    static let detailMaxWidth: CGFloat = 900
+    static let sectionSpacing: CGFloat = 32
+    static let heroImageWidth: CGFloat = 900
+    static let headerImageMaxWidth: CGFloat = 1000
+
     #if os(tvOS)
     static let formWidth: CGFloat = 900
     static let screenPadding: CGFloat = 80
     static let posterWidth: CGFloat = 230
     static let wideWidth: CGFloat = 420
     static let cardCorner: CGFloat = 20
-    static let gridSpacing: CGFloat = 48
+    static let cardSpacing: CGFloat = 48
+    static let gridRowSpacing: CGFloat = 48
     static let posterGridMinimum: CGFloat = posterWidth
     static let wideGridMinimum: CGFloat = wideWidth
-    static let libraryGridMinimum: CGFloat = 480
     static let unwatchedCorner: CGFloat = 30
     static let progressHeight: CGFloat = 8
-    static let progressInset: CGFloat = 14
     static let heroCorner: CGFloat = 28
     static let heroSpacing: CGFloat = 48
+    /// How much of the next hero card shows past the last column.
+    static let heroPeek: CGFloat = 0
     static let heroColumns = 2
     static let playGlyph: CGFloat = 96
     static let playButtonHeight: CGFloat = 76
@@ -24,23 +30,27 @@ enum Metrics {
     static let actionSpacing: CGFloat = 40
     static let roundButton: CGFloat = 80
     static let headerFraction: CGFloat = 0.62
+    /// Phones head movies and shows with the portrait poster; a TV is always landscape.
+    static let headerPrefersPoster = false
     static let titleLogo = CGSize(width: 560, height: 200)
     static let episodeThumbWidth: CGFloat = 400
+    /// No browser to hand a trailer or web link to.
+    static let opensLinks = false
     #else
     static let formWidth: CGFloat = 540
     static let screenPadding: CGFloat = 16
     static let posterWidth: CGFloat = 104
     static let wideWidth: CGFloat = 250
     static let cardCorner: CGFloat = 14
-    static let gridSpacing: CGFloat = 12
+    static let cardSpacing: CGFloat = 12
+    static let gridRowSpacing: CGFloat = 20
     static let posterGridMinimum: CGFloat = 100
     static let wideGridMinimum: CGFloat = 160
-    static let libraryGridMinimum: CGFloat = 160
     static let unwatchedCorner: CGFloat = 18
     static let progressHeight: CGFloat = 4
-    static let progressInset: CGFloat = 8
     static let heroCorner: CGFloat = 24
-    static let heroSpacing: CGFloat = 24
+    static let heroSpacing: CGFloat = 12
+    static let heroPeek: CGFloat = 12
     static let heroColumns = 1
     static let playGlyph: CGFloat = 64
     static let playButtonHeight: CGFloat = 52
@@ -48,7 +58,9 @@ enum Metrics {
     static let actionSpacing: CGFloat = 22
     static let roundButton: CGFloat = 52
     static let headerFraction: CGFloat = 0.6
+    static let headerPrefersPoster = true
     static let titleLogo = CGSize(width: 280, height: 110)
     static let episodeThumbWidth: CGFloat = 150
+    static let opensLinks = true
     #endif
 }

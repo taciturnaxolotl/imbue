@@ -3,40 +3,39 @@ import SwiftUI
 
 /// Season chips over the selected season's episodes.
 struct SeasonsAndEpisodes: View {
-    @Environment(AppModel.self) private var model
-    let series: Item
-    var initialSeasonID: String?
-    @State private var selected: String?
+    let seriesID: Item.ID
+    let seasons: [Item]
+    var initialSeasonID: Item.ID?
+    @State private var selected: Item.ID?
 
     var body: some View {
-        if let client = model.client {
-            Loader(refreshKey: model.libraryRevision) { try await client.seasons(of: series.id) } content: { seasons in
-                let current = selected ?? defaultSeason(seasons)
-                VStack(alignment: .leading, spacing: 16) {
-                    if seasons.count > 1 {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(seasons) { season in
-                                    SeasonChip(title: season.name, selected: season.id == current) { selected = season.id }
-                                }
-                            }
+        let current = selected ?? defaultSeason
+        VStack(alignment: .leading, spacing: 16) {
+            if seasons.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(seasons) { season in
+                            SeasonChip(title: season.name, selected: season.id == current) { selected = season.id }
                         }
-                        .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
-                        .scrollClipDisabled()
-                    } else if let only = seasons.first {
-                        SectionHeader(title: only.name)
-                    }
-                    if let current {
-                        EpisodeList(seriesID: series.id, seasonID: current).id(current)
                     }
                 }
+                .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
+                .scrollClipDisabled()
+            } else if let only = seasons.first {
+                SectionHeader(title: only.name)
+            }
+            if let current {
+                EpisodeList(seriesID: seriesID, seasonID: current).id(current)
             }
         }
     }
 
-    private func defaultSeason(_ seasons: [Item]) -> String? {
+    /// The season being watched, else the first unplayed one, passing over Specials unless that's all there is.
+    private var defaultSeason: Item.ID? {
         if let initialSeasonID, seasons.contains(where: { $0.id == initialSeasonID }) { return initialSeasonID }
-        return (seasons.first { $0.userData?.played != true } ?? seasons.first)?.id
+        let regular = seasons.filter { !$0.isSpecials }
+        let candidates = regular.isEmpty ? seasons : regular
+        return (candidates.first { $0.userData?.played != true } ?? candidates.first)?.id
     }
 }
 
@@ -59,20 +58,17 @@ private struct SeasonChip: View {
 }
 
 struct EpisodeList: View {
-    @Environment(AppModel.self) private var model
-    let seriesID: String
-    let seasonID: String
+    let seriesID: Item.ID
+    let seasonID: Item.ID
 
     var body: some View {
-        if let client = model.client {
-            Loader(refreshKey: model.libraryRevision) { try await client.episodes(of: seriesID, season: seasonID) } content: { episodes in
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    ForEach(episodes) { EpisodeRow(episode: $0) }
-                }
-                .padding(.horizontal, Metrics.screenPadding)
+        Loader { try await $0.episodes(of: seriesID, season: seasonID) } content: { episodes in
+            LazyVStack(alignment: .leading, spacing: 20) {
+                ForEach(episodes) { EpisodeRow(episode: $0) }
             }
-            .frame(minHeight: 120)
+            .padding(.horizontal, Metrics.screenPadding)
         }
+        .frame(minHeight: 120)
     }
 }
 
@@ -106,9 +102,7 @@ private struct EpisodeRow: View {
     private var detail: String? {
         var parts: [String] = []
         if let runtime = episode.runtime { parts.append(formatRuntime(runtime)) }
-        if let position = episode.userData?.resumePosition, let runtime = episode.runtime, runtime > position {
-            parts.append("\(formatRuntime(runtime - position)) left")
-        }
+        if let remaining = episode.remainingText { parts.append(remaining) }
         if let date = episode.premiereDate { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

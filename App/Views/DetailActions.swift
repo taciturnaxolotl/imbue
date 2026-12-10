@@ -51,55 +51,53 @@ struct PlayButton: View {
     }
 }
 
-enum UserDataToggle {
-    /// Flips the flag optimistically and rolls back if the server refuses.
-    @MainActor static func toggle(_ flag: UserFlag, on item: Binding<Item>, model: AppModel) {
-        guard model.client != nil else { return }
-        let id = item.wrappedValue.id
-        let field = flag.field
-        let current = item.wrappedValue.userData?[keyPath: field] == true
-        var data = item.wrappedValue.userData ?? UserData()
-        data[keyPath: field] = !current
-        item.wrappedValue.userData = data
-        Task {
-            do {
-                try await model.set(flag, !current, for: id)
-            } catch {
-                item.wrappedValue.userData?[keyPath: field] = current
-            }
+/// Something to do with the item on its detail page, drawn as a round button or a menu entry.
+struct DetailAction: Identifiable {
+    let title: String
+    /// For a toggle that is on, round buttons fill the symbol and menus strike it through.
+    let symbol: String
+    var isOn = false
+    let perform: () -> Void
+
+    var id: String { symbol }
+    var buttonSymbol: String { isOn ? "\(symbol).fill" : symbol }
+    var menuSymbol: String { isOn ? "\(symbol).slash" : symbol }
+
+    /// Only the actions that apply to this item, in the order they appear.
+    @MainActor static func all(for item: Binding<Item>, model: AppModel, openURL: OpenURLAction) -> [DetailAction] {
+        let value = item.wrappedValue
+        let played = value.userData?.played == true
+        let favorite = value.userData?.isFavorite == true
+        var actions = [
+            DetailAction(title: played ? "Mark as Unwatched" : "Mark as Watched", symbol: "eye", isOn: played) {
+                model.toggle(.played, on: item)
+            },
+            DetailAction(title: favorite ? "Remove from Favorites" : "Add to Favorites", symbol: "heart", isOn: favorite) {
+                model.toggle(.favorite, on: item)
+            },
+        ]
+        if value.type.isPlayable, value.userData?.resumePosition != nil {
+            actions.append(DetailAction(title: "Play from Beginning", symbol: "arrow.counterclockwise") { model.play(value, from: 0) })
         }
+        if Metrics.opensLinks, let trailer = value.remoteTrailers?.lazy.compactMap({ $0.url.flatMap(URL.init(string:)) }).first {
+            actions.append(DetailAction(title: "Watch Trailer", symbol: "film") { openURL(trailer) })
+        }
+        return actions
     }
 }
 
-/// Round icon buttons under the play button; only actions that apply to this item appear.
+/// Round icon buttons under the play button, then a link up to the series for episodes and seasons.
 struct ActionRow: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
-    @Binding var item: Item
-    let trailer: URL?
+    let actions: [DetailAction]
+    let series: Item?
 
     var body: some View {
-        let played = item.userData?.played == true
-        let favorite = item.userData?.isFavorite == true
         HStack(spacing: Metrics.actionSpacing) {
-            RoundButton(systemImage: played ? "eye.fill" : "eye", active: played,
-                        label: played ? "Mark as Unwatched" : "Mark as Watched") {
-                UserDataToggle.toggle(.played, on: $item, model: model)
+            ForEach(actions) { action in
+                RoundButton(systemImage: action.buttonSymbol, active: action.isOn, label: action.title, action: action.perform)
             }
-            RoundButton(systemImage: favorite ? "heart.fill" : "heart", active: favorite,
-                        label: favorite ? "Remove from Favorites" : "Add to Favorites") {
-                UserDataToggle.toggle(.favorite, on: $item, model: model)
-            }
-            if item.type.isPlayable, item.userData?.resumePosition != nil {
-                RoundButton(systemImage: "arrow.counterclockwise", label: "Play from Beginning") {
-                    model.play(item, from: 0)
-                }
-            }
-            if let trailer {
-                RoundButton(systemImage: "film", label: "Watch Trailer") { openURL(trailer) }
-            }
-            if [.episode, .season].contains(item.type), let seriesID = item.seriesID {
-                NavigationLink(value: Item(id: seriesID, name: item.seriesName ?? "Series", type: .series)) {
+            if let series {
+                NavigationLink(value: series) {
                     RoundButton.face(systemImage: "rectangle.stack")
                 }
                 .buttonStyle(PressableButtonStyle())
@@ -136,7 +134,7 @@ struct RoundButton: View {
 /// Overview clamped to a few lines with an inline MORE that expands it.
 struct ExpandableText: View {
     let text: String
-    var lineLimit = 3
+    private let lineLimit = 3
     @State private var expanded = false
     @State private var fullHeight: CGFloat = 0
     @State private var shownHeight: CGFloat = 0

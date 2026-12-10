@@ -4,70 +4,76 @@ import SwiftUI
 /// Search that matches anywhere (titles, shows, overviews, genres, years) and forgives typos. Before
 /// typing it offers genres to tap and a few rows to browse, so the tab is never a blank page.
 struct SearchView: View {
-    @Environment(AppModel.self) private var model
     @State private var query = ""
-    @State private var index: SearchIndex?
-    @State private var failed = false
 
     var body: some View {
-        Group {
+        // The whole library is fetched once a session; pull to refresh picks up anything added since.
+        Loader(followsLibrary: false) { Catalog(index: try await $0.searchIndex()) } content: { catalog in
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                Suggestions(index: index) { query = $0 }
-            } else if let index {
-                let results = index.search(query)
-                ItemGrid(items: results)
-                    .overlay { if results.isEmpty { ContentUnavailableView.search(text: query) } }
+                Suggestions(catalog: catalog) { query = $0 }
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                SearchResults(index: catalog.index, query: query)
             }
         }
-        .overlay { if failed && index == nil { ContentUnavailableView("Couldn't load the library", systemImage: "wifi.exclamationmark") } }
         .searchable(text: $query, prompt: "Titles, plots, genres, years")
-        .task(id: model.libraryRevision) {
-            guard let client = model.client else { return }
-            do { index = try await client.searchIndex() } catch { failed = true }
-        }
         .navigationTitle("Search")
         .imbueScreen()
         .itemDestinations()
     }
 }
 
-/// What the tab shows before there's a query: genre chips, recently added, and a handful of
-/// unwatched picks that change each visit.
-private struct Suggestions: View {
-    let index: SearchIndex?
-    let pick: (String) -> Void
-    @State private var seed = UInt64.random(in: 0...UInt64.max)
+/// The search index and the browse rows drawn from it, worked out once per load.
+private struct Catalog: Sendable {
+    let index: SearchIndex
+    let genres: [String]
+    /// A handful of unwatched titles, reshuffled each time the library loads.
+    let picks: [Item]
+    let topRated: [Item]
+
+    init(index: SearchIndex) {
+        self.index = index
+        let titles = index.items.filter { $0.type != .episode }
+        let counts = titles.flatMap { $0.genres ?? [] }.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        genres = counts.sorted { $0.value > $1.value }.prefix(14).map(\.key)
+        picks = Array(titles.filter { $0.userData?.played != true }.shuffled().prefix(16))
+        topRated = Array(titles.filter { ($0.communityRating ?? 0) > 0 }
+            .sorted { ($0.communityRating ?? 0) > ($1.communityRating ?? 0) }.prefix(16))
+    }
+}
+
+private struct SearchResults: View {
+    let index: SearchIndex
+    let query: String
+    @State private var results: (query: String, items: [Item])?
 
     var body: some View {
-        let titles = (index?.items ?? []).filter { $0.type != .episode }
-        let genres = Self.genres(in: titles)
+        ItemGrid(items: results?.items ?? [])
+            .overlay {
+                if let results, results.query == query, results.items.isEmpty { ContentUnavailableView.search(text: query) }
+            }
+            .task(id: query) { results = (query, index.search(query)) }
+    }
+}
+
+/// What the tab shows before there's a query: genre chips, unwatched picks and the best rated.
+private struct Suggestions: View {
+    let catalog: Catalog
+    let pick: (String) -> Void
+
+    var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 28) {
-                if !genres.isEmpty {
+            LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                if !catalog.genres.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         SectionHeader(title: "Genres")
-                        GenreChips(genres: genres, pick: pick)
+                        GenreChips(genres: catalog.genres, pick: pick)
                     }
                 }
-                ItemShelf(title: "Something New", items: picks(from: titles))
-                ItemShelf(title: "Top Rated", items: Array(titles.filter { ($0.communityRating ?? 0) > 0 }
-                    .sorted { ($0.communityRating ?? 0) > ($1.communityRating ?? 0) }.prefix(16)))
+                ItemShelf(title: "Something New", items: catalog.picks)
+                ItemShelf(title: "Top Rated", items: catalog.topRated)
             }
             .padding(.vertical, 12)
         }
-        .overlay { if index == nil { ProgressView() } }
-    }
-
-    private static func genres(in items: [Item]) -> [String] {
-        let counts = items.flatMap { $0.genres ?? [] }.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
-        return counts.sorted { $0.value > $1.value }.prefix(14).map(\.key)
-    }
-
-    private func picks(from items: [Item]) -> [Item] {
-        var generator = SeededGenerator(seed: seed)
-        return Array(items.filter { $0.userData?.played != true }.shuffled(using: &generator).prefix(16))
     }
 }
 
@@ -92,17 +98,5 @@ private struct GenreChips: View {
             }
         }
         .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
-    }
-}
-
-/// Stable shuffles for one visit, so the picks don't reshuffle on every redraw.
-private struct SeededGenerator: RandomNumberGenerator {
-    var state: UInt64
-    init(seed: UInt64) { state = seed | 1 }
-    mutating func next() -> UInt64 {
-        state ^= state << 13
-        state ^= state >> 7
-        state ^= state << 17
-        return state
     }
 }

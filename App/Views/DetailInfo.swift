@@ -76,12 +76,12 @@ private struct CriticMark: View {
 
 /// Infuse's small print: where the file lives, its name, and what's inside it.
 struct FileInfoFooter: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.client) private var client
     let source: MediaSource
 
     var body: some View {
         VStack(spacing: 4) {
-            if let server = model.client?.session.serverName { Text("on \(server)") }
+            Text("on \(client.session.serverName)")
             if let name = source.path.map({ ($0 as NSString).lastPathComponent }), !name.isEmpty {
                 Text(name).lineLimit(2)
             }
@@ -103,11 +103,11 @@ struct FileInfoFooter: View {
     private var fileLine: [String] {
         var parts: [String] = []
         if let size = source.size, size > 0 { parts.append(size.formatted(.byteCount(style: .file))) }
-        if let codec = source.videoStream?.codec { parts.append(Self.videoCodec(codec)) }
+        if let codec = source.videoStream?.codecName { parts.append(codec) }
         let quality = [source.resolutionLabel, source.dynamicRangeLabel].compactMap { $0 }
         if !quality.isEmpty { parts.append("(\(quality.joined(separator: " ")))") }
         if let audio = source.audioStream {
-            parts.append([audio.codec.map(Self.audioCodec), Self.layout(audio)].compactMap { $0 }.joined(separator: " "))
+            parts.append([audio.codecName, audio.channelLabel].compactMap { $0 }.joined(separator: " "))
         }
         return parts.filter { !$0.isEmpty }
     }
@@ -122,59 +122,5 @@ struct FileInfoFooter: View {
             parts.append(fps.formatted(.number.precision(.fractionLength(0...3))) + " fps")
         }
         return parts
-    }
-
-    private static func videoCodec(_ codec: String) -> String {
-        switch codec.lowercased() {
-        case "hevc", "h265": "HEVC"
-        case "h264", "avc": "H.264"
-        case "mpeg2video": "MPEG-2"
-        case "mpeg4": "MPEG-4"
-        case "vc1": "VC-1"
-        default: codec.uppercased()
-        }
-    }
-
-    private static func audioCodec(_ codec: String) -> String {
-        switch codec.lowercased() {
-        case "truehd": "TrueHD"
-        case "eac3": "Dolby Digital Plus"
-        case "ac3": "Dolby Digital"
-        case "dts": "DTS"
-        case "flac": "FLAC"
-        case "opus": "Opus"
-        case "vorbis": "Vorbis"
-        default: codec.uppercased()
-        }
-    }
-
-    /// "7.1", "5.1", "2.0" from the layout name or channel count.
-    private static func layout(_ stream: MediaStream) -> String? {
-        if let layout = stream.channelLayout?.lowercased() {
-            if layout == "stereo" { return "2.0" }
-            if layout == "mono" { return "1.0" }
-            let trimmed = layout.split(separator: "(").first.map(String.init) ?? layout
-            if trimmed.first?.isNumber == true { return trimmed }
-        }
-        guard let channels = stream.channels, channels > 0 else { return nil }
-        return channels > 2 ? "\(channels - 1).1" : "\(channels).0"
-    }
-}
-
-/// "More Like This", left out quietly when the server has nothing similar.
-struct SimilarShelf: View {
-    @Environment(AppModel.self) private var model
-    let item: Item
-    @State private var similar: [Item] = []
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Color.clear.frame(height: 0)
-            if !similar.isEmpty { ItemShelf(title: "More Like This", items: similar).padding(.top, 32) }
-        }
-        .task(id: item.id) {
-            guard let client = model.client, let found = try? await client.similar(to: item.id) else { return }
-            similar = found
-        }
     }
 }

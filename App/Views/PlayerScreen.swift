@@ -146,7 +146,7 @@ private struct PlayerChrome: View {
             VStack(alignment: .leading) {
                 Text(item?.seriesName ?? item?.name ?? "").font(.headline)
                 if item?.seriesName != nil, let item {
-                    Text([item.episodeLabel, item.name].compactMap { $0 }.joined(separator: " · "))
+                    Text(item.episodeTitle ?? item.name)
                         .font(.subheadline).foregroundStyle(.white.opacity(0.8))
                 }
             }
@@ -266,4 +266,11 @@ private struct Diagnostics: View {
             .padding(.top, 60).padding(.leading)
             .allowsHitTesting(false)
     }
+}
+
+private func formatTime(_ seconds: TimeInterval) -> String {
+    guard seconds.isFinite, seconds >= 0 else { return "--:--" }
+    let total = Int(seconds)
+    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
+    return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
 }

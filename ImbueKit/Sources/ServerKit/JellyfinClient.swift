@@ -172,13 +172,13 @@ public struct JellyfinClient: Sendable {
     /// Only the item itself and a series' seasons are required; the rest is best effort.
     public func detail(for item: Item) async throws -> ItemDetail {
         async let full = self.item(item.id)
-        async let similar = [.movie, .series, .video].contains(item.type) ? (try? self.similar(to: item.id)) ?? [] : []
+        async let similar = item.type.hasSimilar ? (try? self.similar(to: item.id)) ?? [] : []
         guard item.type == .series else { return try await ItemDetail(item: full, seasons: [], similar: similar) }
         async let nextUp = try? self.nextUp(seriesID: item.id, limit: 1).first
         let seasons = try await self.seasons(of: item.id)
         var next = await nextUp
-        // Nothing in progress: the first episode, skipping specials (season 0) when there are real seasons.
-        if next == nil, let season = seasons.first(where: { $0.indexNumber != 0 }) ?? seasons.first {
+        // Nothing in progress: the first episode, skipping specials when there are real seasons.
+        if next == nil, let season = seasons.first(where: { !$0.isSpecials }) ?? seasons.first {
             next = try? await episodes(of: item.id, season: season.id).first
         }
         return try await ItemDetail(item: full, seasons: seasons, nextEpisode: next, similar: similar)

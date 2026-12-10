@@ -1,0 +1,206 @@
+import ServerKit
+import SwiftUI
+
+enum CardStyle {
+    case poster, wide
+
+    var aspect: CGFloat { self == .poster ? 2 / 3 : 16 / 9 }
+
+    var width: CGFloat { self == .poster ? Metrics.posterWidth : Metrics.wideWidth }
+
+    func imageKinds(for item: Item) -> [ImageKind] { self == .poster ? [.primary] : item.wideImageKinds }
+}
+
+/// A server image that keeps its frame while loading; tries each kind in turn until one exists.
+struct ItemImage: View {
+    @Environment(\.client) private var client
+    let item: Item
+    let kinds: [ImageKind]
+    /// The width it is drawn at, in points; the request asks for enough pixels for a 2x screen.
+    let width: CGFloat
+
+    var body: some View {
+        let url = client.imageURL(item, preferring: kinds, maxWidth: Int(width * 2))
+        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                Rectangle().fill(Color.imbueFill).overlay {
+                    if url == nil || phase.error != nil {
+                        Image(systemName: item.type.isTV ? "tv" : "film")
+                            .font(.title2).foregroundStyle(.tertiary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Rounded artwork with the hairline border, unwatched corner and progress strip.
+struct Artwork: View {
+    let item: Item
+    var style: CardStyle = .poster
+    var corner: CGFloat = Metrics.cardCorner
+    var imageWidth: CGFloat?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        Color.clear
+            .aspectRatio(style.aspect, contentMode: .fit)
+            .overlay { ItemImage(item: item, kinds: style.imageKinds(for: item), width: imageWidth ?? style.width) }
+            .overlay(alignment: .topTrailing) {
+                if item.isUnwatched { UnwatchedCorner() }
+            }
+            .overlay(alignment: .bottom) {
+                if let fraction = item.playedFraction { ProgressStrip(fraction: fraction, inset: corner * 0.6) }
+            }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5) }
+            .cardHover()
+    }
+}
+
+private struct UnwatchedCorner: View {
+    private let size = Metrics.unwatchedCorner
+
+    var body: some View {
+        Path { path in
+            path.move(to: .zero)
+            path.addLine(to: CGPoint(x: size, y: 0))
+            path.addLine(to: CGPoint(x: size, y: size))
+            path.closeSubpath()
+        }
+        .fill(Color.imbueAccent)
+        .frame(width: size, height: size)
+        .accessibilityLabel("Unwatched")
+    }
+}
+
+/// An inset capsule along the bottom of artwork showing how much has been watched.
+private struct ProgressStrip: View {
+    let fraction: Double
+    /// Clear of the artwork's rounded corners.
+    let inset: CGFloat
+    private let height = Metrics.progressHeight
+
+    var body: some View {
+        Capsule()
+            .fill(.black.opacity(0.55))
+            .overlay(alignment: .leading) {
+                GeometryReader { geometry in
+                    Capsule().fill(Color.imbueAccent).frame(width: max(height, geometry.size.width * fraction))
+                }
+            }
+            .frame(height: height)
+            .padding(.horizontal, inset)
+            .padding(.bottom, inset)
+    }
+}
+
+/// Artwork with a title and subtitle underneath. `width` nil fills a grid cell.
+struct ItemCard: View {
+    let item: Item
+    var style: CardStyle = .poster
+    let width: CGFloat?
+
+    var body: some View {
+        NavigationLink(value: item) {
+            VStack(alignment: .leading, spacing: 6) {
+                Artwork(item: item, style: style)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                    Text(subtitle ?? " ").font(.footnote).foregroundStyle(Color.imbueSecondary)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: width)
+            .contentShape(.rect)
+        }
+        .cardButtonStyle()
+    }
+
+    /// Posters name the episode under its show; wide cards name the show over the episode.
+    private var title: String { style == .poster ? item.name : item.showTitle }
+
+    private var subtitle: String? {
+        switch style {
+        case .poster where item.type == .episode: [item.seriesName, item.episodeLabel].compactMap { $0 }.joined(separator: " · ")
+        case .poster: item.yearText
+        case .wide: item.episodeTitle ?? item.yearText
+        }
+    }
+}
+
+/// Bold row title with an optional "See All" that opens the full grid.
+struct SectionHeader: View {
+    let title: String
+    var destination: Shelf?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.title2.bold()).foregroundStyle(.white).lineLimit(1)
+            Spacer(minLength: 12)
+            if let destination {
+                NavigationLink(value: destination) {
+                    Text("See All").font(.body.weight(.medium)).foregroundStyle(Color.imbueAccent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, Metrics.screenPadding)
+    }
+}
+
+/// A titled horizontal row of cards with an optional "See All"; nothing when there are no items.
+struct ItemShelf: View {
+    let title: String
+    let items: [Item]
+    var style: CardStyle = .poster
+    var destination: Shelf?
+
+    var body: some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionHeader(title: title, destination: destination)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: Metrics.cardSpacing) {
+                        ForEach(items) { ItemCard(item: $0, style: style, width: style.width) }
+                    }
+                    .scrollTargetLayout()
+                }
+                .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollClipDisabled()
+            }
+        }
+    }
+}
+
+/// A vertical grid of cards that fills the screen.
+struct ItemGrid: View {
+    let items: [Item]
+    var style: CardStyle = .poster
+
+    var body: some View {
+        ScrollView {
+            CardGrid(style: style) {
+                ForEach(items) { ItemCard(item: $0, style: style, width: nil) }
+            }
+        }
+    }
+}
+
+/// Adaptive columns sized for the card style, padded to the screen edges.
+struct CardGrid<Content: View>: View {
+    var style: CardStyle = .poster
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let minimum = style == .poster ? Metrics.posterGridMinimum : Metrics.wideGridMinimum
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: Metrics.cardSpacing, alignment: .top)],
+                  spacing: Metrics.gridRowSpacing, content: { content })
+            .padding(.horizontal, Metrics.screenPadding)
+            .padding(.vertical, 12)
+    }
+}

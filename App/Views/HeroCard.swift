@@ -7,13 +7,9 @@ struct HeroCarousel: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 12) {
+            LazyHStack(alignment: .top, spacing: Metrics.heroSpacing) {
                 ForEach(items) { item in
-                    HeroCard(item: item)
-                        .containerRelativeFrame(.horizontal) { width, _ in
-                            let gap = Metrics.heroColumns > 1 || items.count > 1 ? Metrics.heroSpacing : 0
-                            return (width - Metrics.screenPadding * 2 - gap) / CGFloat(Metrics.heroColumns)
-                        }
+                    HeroCard(item: item).containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
                 }
             }
             .scrollTargetLayout()
@@ -22,72 +18,50 @@ struct HeroCarousel: View {
         .scrollTargetBehavior(.viewAligned)
         .scrollClipDisabled()
     }
+
+    /// Fills the columns, leaving room for the next card to peek in when there is one.
+    private func cardWidth(in width: CGFloat) -> CGFloat {
+        let columns = Metrics.heroColumns
+        let peek = items.count > columns ? Metrics.heroSpacing + Metrics.heroPeek : 0
+        let gaps = CGFloat(columns - 1) * Metrics.heroSpacing + peek
+        return (width - Metrics.screenPadding * 2 - gaps) / CGFloat(columns)
+    }
 }
 
 struct HeroCard: View {
     @Environment(AppModel.self) private var model
     let item: Item
 
-    private let corner = Metrics.heroCorner
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            #if os(tvOS)
-            NavigationLink(value: item) {
-                VStack(alignment: .leading, spacing: 10) {
-                    art.overlay { PlayGlyph() }
-                    caption
+        NavigationLink(value: item) {
+            VStack(alignment: .leading, spacing: 10) {
+                Artwork(item: item, style: .wide, corner: Metrics.heroCorner, imageWidth: Metrics.heroImageWidth)
+                    .overlay { play }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.showTitle).font(.headline).foregroundStyle(.white)
+                    Text(subtitle).font(.subheadline).foregroundStyle(Color.imbueSecondary)
                 }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .cardButtonStyle()
-            #else
-            NavigationLink(value: item) { art }
-                .buttonStyle(.plain)
-                .overlay {
-                    Button { model.play(item) } label: { PlayGlyph() }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.userData?.resumePosition == nil ? "Play" : "Resume")
-                }
-            NavigationLink(value: item) { caption }
-                .buttonStyle(.plain)
-            #endif
+            .contentShape(.rect)
         }
+        .cardButtonStyle()
     }
 
-    private var art: some View {
-        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
-        return Color.clear
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .overlay { ItemImage(item: item, kinds: item.wideImageKinds, width: 900) }
-            .overlay(alignment: .bottom) {
-                if let fraction = item.playedFraction { ProgressStrip(fraction: fraction, height: 5, inset: corner * 0.6) }
-            }
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
-            #if os(tvOS)
-            .hoverEffect(.highlight)
-            #endif
+    /// Touch plays straight from the glyph; on tvOS focus selects the whole card, so the glyph only decorates.
+    @ViewBuilder private var play: some View {
+        #if os(tvOS)
+        PlayGlyph()
+        #else
+        Button { model.play(item) } label: { PlayGlyph() }
+            .buttonStyle(.plain)
+            .accessibilityLabel(item.userData?.resumePosition == nil ? "Play" : "Resume")
+        #endif
     }
-
-    private var caption: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.headline).foregroundStyle(.white)
-            Text(subtitle).font(.subheadline).foregroundStyle(Color.imbueSecondary)
-        }
-        .lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.rect)
-    }
-
-    private var title: String { item.seriesName ?? item.name }
 
     private var subtitle: String {
-        var parts: [String] = []
-        if let label = item.episodeLabel { parts += [label, item.name] } else if let year = item.yearText { parts.append(year) }
-        if let runtime = item.runtime, let position = item.userData?.resumePosition, runtime > position {
-            parts.append("\(formatRuntime(runtime - position)) left")
-        }
-        return parts.joined(separator: " · ")
+        [item.episodeTitle ?? item.yearText, item.remainingText].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

@@ -14,8 +14,8 @@ struct DetailHeader: View {
             .overlay(alignment: .top) {
                 GeometryReader { geometry in
                     let width = geometry.size.width
-                    ItemImage(item: item, kinds: artKinds, width: min(width, 1000))
-                        .frame(width: width, height: max(geometry.size.height, width / artAspect) + stretch)
+                    ItemImage(item: item, kinds: art.kinds, width: min(width, Metrics.headerImageMaxWidth))
+                        .frame(width: width, height: max(geometry.size.height, width / art.aspect) + stretch)
                         .offset(y: -stretch)
                 }
             }
@@ -33,7 +33,7 @@ struct DetailHeader: View {
                 VStack(spacing: 10) {
                     TitleLogo(item: item)
                     if item.type == .episode {
-                        Text([item.episodeLabel, item.name].compactMap { $0 }.joined(separator: " · "))
+                        Text(item.episodeTitle ?? item.name)
                             .font(.title3.bold())
                             .multilineTextAlignment(.center)
                     }
@@ -43,21 +43,11 @@ struct DetailHeader: View {
             }
     }
 
-    /// Movies and shows use the portrait poster like Infuse; episodes their 16:9 still; tvOS is landscape.
-    private var artKinds: [ImageKind] {
-        #if os(tvOS)
-        return [.backdrop, .primary]
-        #else
-        return item.type == .episode ? item.wideImageKinds : [.primary, .backdrop]
-        #endif
-    }
-
-    private var artAspect: CGFloat {
-        #if os(tvOS)
-        16 / 9
-        #else
-        item.type == .episode || !item.hasImage(.primary) ? 16 / 9 : 2 / 3
-        #endif
+    /// Phones head movies and shows with the poster like Infuse, episodes with their still; a TV uses the backdrop.
+    private var art: (kinds: [ImageKind], aspect: CGFloat) {
+        guard Metrics.headerPrefersPoster else { return ([.backdrop, .primary], 16 / 9) }
+        if item.type == .episode { return (item.wideImageKinds, 16 / 9) }
+        return item.hasImage(.primary) ? ([.primary], 2 / 3) : ([.backdrop], 16 / 9)
     }
 }
 
@@ -70,20 +60,20 @@ private struct OpenTop: Shape {
 
 /// The title's logo art, or bold text when the server has none.
 struct TitleLogo: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.client) private var client
     let item: Item
 
     private let size = Metrics.titleLogo
 
     var body: some View {
-        let url = model.client?.imageURL(item, kind: .logo, maxWidth: Int(size.width * 2))
+        let url = client.imageURL(item, kind: .logo, maxWidth: Int(size.width * 2))
         AsyncImage(url: url) { phase in
             if let image = phase.image {
                 image.resizable().scaledToFit()
                     .frame(maxWidth: size.width, maxHeight: size.height)
                     .shadow(color: .black.opacity(0.5), radius: 12)
             } else if url == nil || phase.error != nil {
-                Text(item.seriesName ?? item.name)
+                Text(item.showTitle)
                     .font(.largeTitle.bold())
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
@@ -93,7 +83,7 @@ struct TitleLogo: View {
                 Color.clear.frame(width: size.width, height: size.height * 0.6)
             }
         }
-        .accessibilityLabel(item.seriesName ?? item.name)
+        .accessibilityLabel(item.showTitle)
     }
 }
 
@@ -123,46 +113,5 @@ struct MetadataRow: View {
         .foregroundStyle(Color.imbueSecondary)
         .lineLimit(1)
         .minimumScaleFactor(0.75)
-    }
-}
-
-extension MediaSource {
-    var videoStream: MediaStream? { streams(.video).first }
-
-    var audioStream: MediaStream? {
-        streams(.audio).first { $0.index == defaultAudioStreamIndex } ?? streams(.audio).first
-    }
-
-    /// "4K" or "HD" from the video stream's size.
-    var resolutionLabel: String? {
-        guard let height = videoStream?.height else { return nil }
-        let width = videoStream?.width ?? 0
-        if height >= 2000 || width >= 3800 { return "4K" }
-        return height >= 700 || width >= 1260 ? "HD" : nil
-    }
-
-    var dynamicRangeLabel: String? {
-        let range = videoStream?.videoRangeType ?? ""
-        if range.contains("DOVI") { return "Dolby Vision" }
-        if range.contains("HDR10Plus") { return "HDR10+" }
-        if range.contains("HDR") { return "HDR" }
-        return range.contains("HLG") ? "HLG" : nil
-    }
-
-    var immersiveAudioLabel: String? {
-        let audio = streams(.audio)
-        if audio.contains(where: { $0.audioSpatialFormat == "DolbyAtmos" || $0.describes("Atmos") }) { return "Atmos" }
-        return audio.contains(where: { $0.audioSpatialFormat == "DTSX" || $0.describes("DTS:X") }) ? "DTS:X" : nil
-    }
-
-    /// Resolution, dynamic range and immersive audio, as the badges Infuse shows.
-    var qualityBadges: [String] {
-        [resolutionLabel, dynamicRangeLabel, immersiveAudioLabel].compactMap { $0 }
-    }
-}
-
-private extension MediaStream {
-    func describes(_ word: String) -> Bool {
-        [title, displayTitle].contains { $0?.localizedCaseInsensitiveContains(word) == true }
     }
 }
