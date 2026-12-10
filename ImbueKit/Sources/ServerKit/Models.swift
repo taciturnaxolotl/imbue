@@ -140,6 +140,7 @@ public struct Page<Element: Sendable & Decodable>: Sendable, Decodable {
 public struct MediaSource: Codable, Sendable, Hashable, Identifiable {
     public let id: String
     public var name: String?
+    public var path: String?
     public var container: String?
     public var size: Int64?
     public var bitrate: Int?
@@ -184,6 +185,10 @@ public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
     public var height: Int?
     public var videoRangeType: String?
     public var audioSpatialFormat: String?
+    public var channelLayout: String?
+    public var bitRate: Int?
+    public var realFrameRate: Double?
+    public var averageFrameRate: Double?
 
     public var id: Int { index }
     /// Embedded picture subtitles (PGS, VobSub, DVB), which a transcode has to burn in.

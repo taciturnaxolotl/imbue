@@ -47,7 +47,7 @@ enum Metrics {
     static let playButtonMaxWidth: CGFloat = .infinity
     static let actionSpacing: CGFloat = 22
     static let roundButton: CGFloat = 52
-    static let headerFraction: CGFloat = 0.56
+    static let headerFraction: CGFloat = 0.6
     static let titleLogo = CGSize(width: 280, height: 110)
     static let episodeThumbWidth: CGFloat = 150
     #endif

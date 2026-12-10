@@ -43,6 +43,7 @@ private struct DetailContent: View {
     let detail: ItemDetailView.Detail
     @State private var item: Item
     @State private var overscroll: CGFloat = 0
+    @State private var barOpacity: Double = 0
 
     init(detail: ItemDetailView.Detail) {
         self.detail = detail
@@ -77,20 +78,56 @@ private struct DetailContent: View {
                 default:
                     EmptyView()
                 }
-                if let source = item.mediaSources?.first { MediaInfo(source: source).padding(.top, 28) }
+                if [.movie, .series, .video].contains(item.type) { SimilarShelf(item: item) }
+                if let source = item.mediaSources?.first { FileInfoFooter(source: source).padding(.top, 36) }
             }
             .padding(.bottom, 40)
         }
         .ignoresSafeArea(edges: .top)
-        .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, new in
-            overscroll = new
+        .onScrollGeometryChange(for: ScrollState.self) { geometry in
+            let scrolled = geometry.contentOffset.y + geometry.contentInsets.top
+            let fadeStart = geometry.containerSize.height * Metrics.headerFraction - 160
+            return ScrollState(overscroll: max(0, -scrolled), bar: min(max((scrolled - fadeStart) / 60, 0), 1))
+        } action: { _, new in
+            overscroll = new.overscroll
+            barOpacity = new.bar
         }
+        #if os(iOS)
+        .hidingSystemScrollEdge()
+        .overlay(alignment: .top) {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 0)
+                Divider().opacity(0.5)
+            }
+            .background(.ultraThinMaterial, ignoresSafeAreaEdges: .top)
+            .opacity(barOpacity)
+            .allowsHitTesting(false)
+        }
+        #endif
         .onChange(of: detail.item) { _, fresh in item = fresh }
         #if os(iOS)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(compactTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.imbueSecondary)
+                    .lineLimit(1)
+                    .opacity(barOpacity)
+            }
             ToolbarItem(placement: .topBarTrailing) { menu }
         }
         #endif
+    }
+
+    private struct ScrollState: Equatable {
+        var overscroll: CGFloat
+        var bar: Double
+    }
+
+    /// "Captain Marvel (2019)", or the episode's own name.
+    private var compactTitle: String {
+        if item.type == .episode { return item.name }
+        return item.yearText.map { "\(item.name) (\($0))" } ?? item.name
     }
 
     private var playTarget: Item? {
@@ -138,4 +175,15 @@ private struct DetailContent: View {
         }
     }
     #endif
+}
+
+private extension View {
+    /// The art supplies its own top shading, so iOS 26's automatic blur under the bar would only muddy it.
+    @ViewBuilder func hidingSystemScrollEdge() -> some View {
+        if #available(iOS 26, tvOS 26, *) {
+            scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            self
+        }
+    }
 }

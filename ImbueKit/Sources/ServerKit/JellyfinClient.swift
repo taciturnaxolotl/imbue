@@ -122,6 +122,11 @@ public struct JellyfinClient: Sendable {
         try await items(ItemQuery(types: [.movie, .series, .episode], recursive: true, favoritesOnly: true, limit: limit)).items
     }
 
+    /// Titles the server considers alike, for a "More Like This" row.
+    public func similar(to id: Item.ID, limit: Int = 12) async throws -> [Item] {
+        try await list("Items/\(id)/Similar", ["limit": String(limit)])
+    }
+
     public func item(_ id: Item.ID) async throws -> Item {
         try await get("Items/\(id)")
     }

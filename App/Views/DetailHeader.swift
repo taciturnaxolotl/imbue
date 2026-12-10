@@ -1,7 +1,7 @@
 import ServerKit
 import SwiftUI
 
-/// Full-bleed art fading to black, with the title logo over its lower edge.
+/// Full-bleed art pinned to the top and fading into the page, with the title logo over its lower edge.
 struct DetailHeader: View {
     let item: Item
     /// How far the scroll view is pulled past the top, so the art stretches instead of leaving a gap.
@@ -11,18 +11,21 @@ struct DetailHeader: View {
         Color.clear
             .containerRelativeFrame(.vertical) { height, _ in height * Metrics.headerFraction }
             .frame(maxWidth: .infinity)
-            .overlay {
-                ItemImage(item: item, kinds: artKinds, width: 1600)
-                    .frame(height: nil)
-                    .padding(.top, -stretch)
+            .overlay(alignment: .top) {
+                GeometryReader { geometry in
+                    let width = geometry.size.width
+                    ItemImage(item: item, kinds: artKinds, width: min(width, 1000))
+                        .frame(width: width, height: max(geometry.size.height, width / artAspect) + stretch)
+                        .offset(y: -stretch)
+                }
             }
-            .clipped()
+            .clipShape(OpenTop())
             .overlay {
                 LinearGradient(stops: [
-                    .init(color: .black.opacity(0.45), location: 0),
-                    .init(color: .clear, location: 0.22),
-                    .init(color: .clear, location: 0.5),
-                    .init(color: .imbueBackground.opacity(0.7), location: 0.8),
+                    .init(color: .black.opacity(0.35), location: 0),
+                    .init(color: .clear, location: 0.18),
+                    .init(color: .clear, location: 0.45),
+                    .init(color: .imbueBackground.opacity(0.75), location: 0.78),
                     .init(color: .imbueBackground, location: 1),
                 ], startPoint: .top, endPoint: .bottom)
             }
@@ -40,9 +43,28 @@ struct DetailHeader: View {
             }
     }
 
+    /// Movies and shows use the portrait poster like Infuse; episodes their 16:9 still; tvOS is landscape.
     private var artKinds: [ImageKind] {
-        if item.type == .episode, item.imageTags?["Primary"] != nil { return [.primary, .backdrop] }
+        #if os(tvOS)
         return [.backdrop, .primary]
+        #else
+        return item.type == .episode ? item.wideImageKinds : [.primary, .backdrop]
+        #endif
+    }
+
+    private var artAspect: CGFloat {
+        #if os(tvOS)
+        16 / 9
+        #else
+        item.type == .episode || item.imageTags?["Primary"] == nil ? 16 / 9 : 2 / 3
+        #endif
+    }
+}
+
+/// Clips the sides and bottom but lets stretched art spill upward into the overscroll.
+private struct OpenTop: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY - 2000, width: rect.width, height: rect.height + 2000))
     }
 }
 
@@ -95,7 +117,7 @@ struct MetadataRow: View {
                     .padding(.vertical, 1)
                     .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.imbueSecondary, lineWidth: 1) }
             }
-            ForEach(badges, id: \.self) { Text($0).fontWeight(.semibold) }
+            ForEach(badges, id: \.self) { Text($0).fontWeight(.bold) }
         }
         .font(.subheadline)
         .foregroundStyle(Color.imbueSecondary)
@@ -105,35 +127,37 @@ struct MetadataRow: View {
 }
 
 extension MediaSource {
+    var videoStream: MediaStream? { streams(.video).first }
+
+    var audioStream: MediaStream? {
+        streams(.audio).first { $0.index == defaultAudioStreamIndex } ?? streams(.audio).first
+    }
+
+    /// "4K" or "HD" from the video stream's size.
+    var resolutionLabel: String? {
+        guard let height = videoStream?.height else { return nil }
+        let width = videoStream?.width ?? 0
+        if height >= 2000 || width >= 3800 { return "4K" }
+        return height >= 700 || width >= 1260 ? "HD" : nil
+    }
+
+    var dynamicRangeLabel: String? {
+        let range = videoStream?.videoRangeType ?? ""
+        if range.contains("DOVI") { return "Dolby Vision" }
+        if range.contains("HDR10Plus") { return "HDR10+" }
+        if range.contains("HDR") { return "HDR" }
+        return range.contains("HLG") ? "HLG" : nil
+    }
+
+    var immersiveAudioLabel: String? {
+        let audio = streams(.audio)
+        if audio.contains(where: { $0.audioSpatialFormat == "DolbyAtmos" || $0.describes("Atmos") }) { return "Atmos" }
+        return audio.contains(where: { $0.audioSpatialFormat == "DTSX" || $0.describes("DTS:X") }) ? "DTS:X" : nil
+    }
+
     /// Resolution, dynamic range and immersive audio, as the badges Infuse shows.
     var qualityBadges: [String] {
-        var badges: [String] = []
-        let video = streams(.video).first
-        if let height = video?.height {
-            let width = video?.width ?? 0
-            if height >= 2000 || width >= 3800 {
-                badges.append("4K")
-            } else if height >= 700 || width >= 1260 {
-                badges.append("HD")
-            }
-        }
-        let range = video?.videoRangeType ?? ""
-        if range.contains("DOVI") {
-            badges.append("Dolby Vision")
-        } else if range.contains("HDR10Plus") {
-            badges.append("HDR10+")
-        } else if range.contains("HDR") {
-            badges.append("HDR")
-        } else if range.contains("HLG") {
-            badges.append("HLG")
-        }
-        let audio = streams(.audio)
-        if audio.contains(where: { $0.audioSpatialFormat == "DolbyAtmos" || $0.describes("Atmos") }) {
-            badges.append("Atmos")
-        } else if audio.contains(where: { $0.audioSpatialFormat == "DTSX" || $0.describes("DTS:X") }) {
-            badges.append("DTS:X")
-        }
-        return badges
+        [resolutionLabel, dynamicRangeLabel, immersiveAudioLabel].compactMap { $0 }
     }
 }
 

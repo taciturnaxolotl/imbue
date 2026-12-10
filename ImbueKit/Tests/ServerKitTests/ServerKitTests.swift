@@ -128,6 +128,17 @@ import Testing
             == "https://host/Items/show/Images/Thumb?maxWidth=300&quality=90&tag=sthumb")
     }
 
+    @Test func decodesFileInfo() throws {
+        let json = #"{ "Id": "ms", "Path": "/media/Dracula (1931).mp4", "Size": 2459673631, "Bitrate": 4405747, "MediaStreams": ["#
+            + #"{ "Index": 0, "Type": "Video", "Codec": "h264", "RealFrameRate": 23.976025, "AverageFrameRate": 23.97 },"#
+            + #"{ "Index": 1, "Type": "Audio", "Codec": "truehd", "ChannelLayout": "7.1", "BitRate": 4000000 }] }"#
+        let source = try JSON.decoder.decode(MediaSource.self, from: Data(json.utf8))
+        #expect(source.path == "/media/Dracula (1931).mp4")
+        #expect(source.streams(.video).first?.realFrameRate == 23.976025)
+        #expect(source.streams(.audio).first?.channelLayout == "7.1")
+        #expect(source.streams(.audio).first?.bitRate == 4_000_000)
+    }
+
     func client(server: String) -> JellyfinClient {
         JellyfinClient(session: Session(server: URL(string: server)!, serverName: "s", user: User(id: "u", name: "n"),
                                         accessToken: "t", device: DeviceIdentity(device: "d", deviceID: "i", version: "1")))
