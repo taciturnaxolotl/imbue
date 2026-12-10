@@ -18,9 +18,7 @@ struct LoginView: View {
             Form {
                 Section {
                     VStack(spacing: 6) {
-                        Image(systemName: "play.rectangle.fill")
-                            .font(.system(size: 56))
-                            .foregroundStyle(Color.imbueAccent)
+                        ImbueMark().padding(.bottom, 8)
                         Text("imbue").font(.largeTitle.bold())
                         Text(server.map { "Sign in to \($0.info.serverName)" } ?? "Connect to your Jellyfin server")
                             .foregroundStyle(.secondary)
@@ -75,12 +73,13 @@ struct LoginView: View {
                             if busy { ProgressView().tint(Color.imbueInk) } else { Text(server == nil ? "Continue" : "Sign In").bold() }
                             Spacer()
                         }
-                        .foregroundStyle(Color.imbueInk)
+                        .foregroundStyle(canSubmit ? Color.imbueInk : .secondary)
                     }
                     .disabled(!canSubmit)
                 }
-                .listRowBackground(Color.imbueCream.opacity(canSubmit ? 1 : 0.4))
+                .listRowBackground(canSubmit ? Color.imbueCream : Color.imbueFill)
             }
+            .scrollContentBackground(.hidden)
             .onSubmit { Task { server == nil ? await connect() : await signIn() } }
             .task {
                 scanning = true
@@ -154,8 +153,8 @@ private struct ServerSuggestions: View {
             HStack {
                 Image(systemName: symbol).foregroundStyle(Color.imbueAccent).frame(width: 24)
                 VStack(alignment: .leading) {
-                    Text(title).foregroundStyle(.primary)
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                    Text(title).foregroundStyle(.white)
+                    Text(detail).font(.caption).foregroundStyle(Color.imbueSecondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)

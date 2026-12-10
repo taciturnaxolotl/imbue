@@ -1,15 +1,16 @@
 import ServerKit
 import SwiftUI
 
-/// The icon's palette: three blue washes on cream.
+/// The icon's dark-appearance palette: blue washes over a near-black.
 extension Color {
-    static let imbueAccent = Color(red: 0x4A / 255, green: 0x68 / 255, blue: 0xC2 / 255)
-    static let imbueDeep = Color(red: 0x2C / 255, green: 0x4A / 255, blue: 0xA6 / 255)
-    static let imbueInk = Color(red: 0x1A / 255, green: 0x2F / 255, blue: 0x73 / 255)
-    static let imbueCream = Color(.displayP3, red: 0.937, green: 0.914, blue: 0.863)
-    static let imbueBackground = Color(red: 0.03, green: 0.045, blue: 0.1)
+    static let imbueAccent = Color(.displayP3, red: 0.578, green: 0.648, blue: 0.919)
+    static let imbueDeep = Color(.displayP3, red: 0.336, green: 0.432, blue: 0.82)
+    static let imbueInk = Color(.displayP3, red: 0.121, green: 0.182, blue: 0.434)
+    static let imbueCream = Color(.displayP3, red: 0.936, green: 0.915, blue: 0.864)
+    static let imbueIconBackground = Color(.displayP3, red: 0.073, green: 0.067, blue: 0.085)
+    static let imbueBackground = Color(.displayP3, red: 0.05, green: 0.046, blue: 0.06)
     static let imbueSecondary = Color(white: 0.6)
-    static let imbueFill = Color(red: 0.1, green: 0.13, blue: 0.22)
+    static let imbueFill = Color(.displayP3, red: 0.12, green: 0.115, blue: 0.14)
 }
 
 extension View {
