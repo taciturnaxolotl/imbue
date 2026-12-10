@@ -25,10 +25,7 @@ struct ImbueApp: App {
             .onChange(of: model.player.plan == nil) { _, ended in
                 if ended { model.libraryRevision += 1 }
             }
-            .fullScreenCover(isPresented: model.isPlayingBinding) {
-                PlayerScreen()
-                    .environment(model)
-            }
+            .background { PlayerHost(engine: model.player.engine).environment(model) }
             .alert("Can't play", isPresented: model.playbackErrorBinding) {
                 Button("OK", role: .cancel) {}
             } message: {

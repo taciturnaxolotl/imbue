@@ -96,12 +96,6 @@ final class AppModel {
         player.stop()
     }
 
-    var isPlayingBinding: Binding<Bool> {
-        Binding { [self] in isStartingPlayback || player.plan != nil } set: { [self] presented in
-            if !presented { stopPlayback() }
-        }
-    }
-
     var playbackErrorBinding: Binding<Bool> {
         Binding { self.playbackError != nil } set: { if !$0 { self.playbackError = nil } }
     }

@@ -4,26 +4,26 @@ import Combine
 import SwiftUI
 
 /// Apple's own player screen for the AVPlayer routes: system scrubber with thumbnails, track menus,
-/// subtitles, PiP, AirPlay and the tvOS info panel. Presented modally so it keeps its own close
-/// control. It lives for the whole session and follows the engine's AVPlayer across reloads; only
-/// a close by the viewer ends playback. Subtitles are the engine's native renditions, drawn by AVKit.
+/// subtitles, PiP, AirPlay and the tvOS info panel. Lives in the root hierarchy as a zero-size view and
+/// presents AVKit's controller itself from the window's top-most controller, with nothing of ours
+/// underneath, so its own swipe-to-dismiss and rotation behave as they do in Apple's apps. The
+/// controller follows the engine's AVPlayer across reloads; only a close by the viewer ends playback.
 struct SystemPlayer: UIViewControllerRepresentable {
     let engine: AetherEngine
+    let isActive: Bool
     let onClose: () -> Void
 
     func makeUIViewController(context: Context) -> Presenter {
         Presenter(controller: Controller(engine: engine, onClose: onClose))
     }
 
-    func updateUIViewController(_ presenter: Presenter, context: Context) {}
-
-    /// Leaving this route (the engine moved to software decode) hands the screen back without ending playback.
-    static func dismantleUIViewController(_ presenter: Presenter, coordinator: ()) {
-        presenter.controller.leave()
+    func updateUIViewController(_ presenter: Presenter, context: Context) {
+        presenter.setActive(isActive)
     }
 
     final class Presenter: UIViewController {
         let controller: Controller
+        private var wantsActive = false
 
         init(controller: Controller) {
             self.controller = controller
@@ -35,12 +35,22 @@ struct SystemPlayer: UIViewControllerRepresentable {
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            present()
+            setActive(wantsActive)
+        }
+
+        func setActive(_ active: Bool) {
+            wantsActive = active
+            if active { present() } else if controller.presentingViewController != nil { controller.leave() }
         }
 
         func present(completion: (() -> Void)? = nil) {
-            guard controller.presentingViewController == nil, view.window != nil else { return completion?() ?? () }
-            present(controller, animated: false, completion: completion)
+            guard controller.presentingViewController == nil, let root = view.window?.rootViewController else {
+                return completion?() ?? ()
+            }
+            var top = root
+            while let next = top.presentedViewController { top = next }
+            controller.prepareToPresent()
+            top.present(controller, animated: true, completion: completion)
         }
     }
 
@@ -87,6 +97,9 @@ struct SystemPlayer: UIViewControllerRepresentable {
             EngineLog.emit("[imbue] system player on screen", category: .engine)
         }
 
+        func prepareToPresent() { leaving = false }
+
+        /// Off screen without ending playback: playback is over already, or moved to the software route.
         func leave() {
             leaving = true
             dismiss(animated: false)

@@ -3,33 +3,19 @@ import PlayerKit
 import ServerKit
 import SwiftUI
 
-/// Apple's player screen wherever AVPlayer carries the video; our own chrome on the software route.
-struct PlayerScreen: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        RouteSwitch(engine: model.player.engine)
-            .onAppear { EngineLog.emit("[imbue] player cover on screen", category: .engine) }
-    }
-}
-
-private struct RouteSwitch: View {
+/// Shows playback: Apple's player wherever AVPlayer carries the video, our own chrome on the software route.
+struct PlayerHost: View {
     @Environment(AppModel.self) private var model
     @ObservedObject var engine: AetherEngine
 
     var body: some View {
-        if engine.videoRoute == .software {
-            CustomPlayer()
-        } else {
-            // Clear underneath, so swiping AVKit's screen away reveals home rather than an empty cover,
-            // which then goes without an animation of its own.
-            SystemPlayer(engine: engine) {
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { model.stopPlayback() }
+        let playing = model.isStartingPlayback || model.player.plan != nil
+        SystemPlayer(engine: engine, isActive: playing && engine.videoRoute != .software) { model.stopPlayback() }
+            .frame(width: 0, height: 0)
+            .fullScreenCover(isPresented: Binding(get: { playing && engine.videoRoute == .software },
+                                                  set: { if !$0 { model.stopPlayback() } })) {
+                CustomPlayer().environment(model)
             }
-            .presentationBackground(.clear)
-        }
     }
 }
 
