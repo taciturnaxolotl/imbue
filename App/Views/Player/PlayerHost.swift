@@ -6,6 +6,7 @@ import SwiftUI
 struct PlayerHost: View {
     @Environment(AppModel.self) private var model
     @ObservedObject var engine: AetherEngine
+    @Environment(\.playerZoom) private var zoom
     /// The viewer's speed for this item, put back after each load since a load returns the engine to 1x.
     @State private var speed: Float = 1
     #if os(iOS)
@@ -33,7 +34,7 @@ struct PlayerHost: View {
                 CustomPlayer(speed: $speed, close: close)
                     .environment(model)
                     .environment(pip)
-                    .presentationBackground(.black)
+                    .zoomingOut(of: model.playSource, in: zoom)
             }
             .onAppear { pip.attach(to: engine) }
             .onChange(of: pip.isActive) { _, active in
@@ -61,3 +62,12 @@ struct PlayerHost: View {
     }
     #endif
 }
+
+#if os(iOS)
+private extension View {
+    /// The system zoom: out of the tapped source and back into it, with its own interactive pull to close.
+    @ViewBuilder func zoomingOut(of source: String?, in namespace: Namespace.ID?) -> some View {
+        if let source, let namespace { navigationTransition(.zoom(sourceID: source, in: namespace)) } else { self }
+    }
+}
+#endif

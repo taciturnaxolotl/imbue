@@ -8,7 +8,8 @@ import SwiftUI
 @MainActor
 @Observable
 final class PictureInPicture: NSObject, @preconcurrency AVPictureInPictureControllerDelegate {
-    private(set) var isPossible = false
+    /// There is a layer to lift into a window. Steadier than AVKit's `isPictureInPicturePossible`, which flickers across transitions.
+    private(set) var isAvailable = false
     private(set) var isActive = false
     /// The player screen is put away while the window plays on.
     var hidesPlayer = false
@@ -20,7 +21,6 @@ final class PictureInPicture: NSObject, @preconcurrency AVPictureInPictureContro
     /// AVKit's go-ahead for the window to fly back, held until the player screen is up again.
     @ObservationIgnored private var restore: ((Bool) -> Void)?
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
-    @ObservationIgnored private var possible: AnyCancellable?
 
     func attach(to engine: AetherEngine) {
         guard self.engine == nil else { return }
@@ -60,10 +60,7 @@ final class PictureInPicture: NSObject, @preconcurrency AVPictureInPictureContro
         controller = software?.makePictureInPictureController() ?? layer.flatMap(AVPictureInPictureController.init(playerLayer:))
         controller?.delegate = self
         controller?.canStartPictureInPictureAutomaticallyFromInline = true
-        isPossible = false
-        possible = controller?.publisher(for: \.isPictureInPicturePossible)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.isPossible = $0 }
+        isAvailable = controller != nil
     }
 
     private func ended() {
@@ -93,17 +90,6 @@ final class PictureInPicture: NSObject, @preconcurrency AVPictureInPictureContro
         guard hidesPlayer else { return completion(true) }
         restore = completion
         hidesPlayer = false
-    }
-}
-
-struct PictureInPictureButton: View {
-    @Environment(PictureInPicture.self) private var pip
-
-    var body: some View {
-        Button(action: pip.toggle) {
-            Image(systemName: pip.isActive ? "pip.exit" : "pip.enter").font(.title2)
-        }
-        .disabled(!pip.isPossible && !pip.isActive)
     }
 }
 #endif

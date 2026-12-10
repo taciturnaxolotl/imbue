@@ -66,9 +66,13 @@ final class AppModel {
         libraryRevision += 1
     }
 
+    /// The `playSource` id playback was started from, for the player to zoom out of.
+    private(set) var playSource: String?
+
     /// Starts an item, replacing whatever plays. `from` overrides the item's resume point; pass 0 to start over.
-    func play(_ item: Item, from start: TimeInterval? = nil) {
+    func play(_ item: Item, from start: TimeInterval? = nil, source: String? = nil) {
         guard let client else { return }
+        playSource = source
         player.play(item, from: start, client: client, settings: settings)
     }
 

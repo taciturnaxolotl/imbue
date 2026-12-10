@@ -15,10 +15,11 @@ struct SkipSegmentButton: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 12)
-                        .background(.ultraThinMaterial, in: .capsule)
-                        .environment(\.colorScheme, .dark)
+                        .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
+                .chromeHover(Capsule())
+                .chromeGlass(in: .capsule)
                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomTrailing)))
             }
         }

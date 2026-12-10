@@ -29,7 +29,7 @@ struct PlayButton: View {
     let label: String
 
     var body: some View {
-        Button { model.play(item) } label: {
+        Button { model.play(item, source: "detail-\(item.id)") } label: {
             Label(label, systemImage: "play.fill")
                 .font(.headline)
                 .foregroundStyle(Color.imbueInk)
@@ -47,6 +47,7 @@ struct PlayButton: View {
                 .contentShape(.capsule)
         }
         .buttonStyle(PressableButtonStyle())
+        .playSource("detail-\(item.id)")
         .frame(maxWidth: Metrics.playButtonMaxWidth)
     }
 }

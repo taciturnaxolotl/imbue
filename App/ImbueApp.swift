@@ -15,22 +15,31 @@ struct ImbueApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let client = model.client {
-                    RootTabs().environment(\.signedInClient, client)
-                } else {
-                    LoginView()
-                }
+            AppRoot().environment(model)
+        }
+    }
+}
+
+private struct AppRoot: View {
+    @Environment(AppModel.self) private var model
+    @Namespace private var playerZoom
+
+    var body: some View {
+        Group {
+            if let client = model.client {
+                RootTabs().environment(\.signedInClient, client)
+            } else {
+                LoginView()
             }
-            .environment(model)
-            .preferredColorScheme(.dark)
-            .tint(.imbueAccent)
-            .background { PlayerHost(engine: model.player.engine).environment(model) }
-            .alert("Can't play", isPresented: model.playbackErrorBinding) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(model.player.error ?? "")
-            }
+        }
+        .environment(\.playerZoom, playerZoom)
+        .preferredColorScheme(.dark)
+        .tint(.imbueAccent)
+        .background { PlayerHost(engine: model.player.engine).environment(\.playerZoom, playerZoom) }
+        .alert("Can't play", isPresented: model.playbackErrorBinding) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.player.error ?? "")
         }
     }
 }

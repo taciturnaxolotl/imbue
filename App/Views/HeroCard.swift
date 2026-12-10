@@ -37,6 +37,7 @@ struct HeroCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 Artwork(item: item, style: .wide, corner: Metrics.heroCorner, imageWidth: Metrics.heroImageWidth)
                     .overlay { PlayGlyph() }
+                    .playSource("hero-\(item.id)")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.showTitle).font(.headline).foregroundStyle(.white)
                     Text(subtitle).font(.subheadline).foregroundStyle(Color.imbueSecondary)
@@ -57,7 +58,7 @@ struct HeroCard: View {
         Color.clear
             .aspectRatio(CardStyle.wide.aspect, contentMode: .fit)
             .overlay {
-                Button { model.play(item) } label: {
+                Button { model.play(item, source: "hero-\(item.id)") } label: {
                     Color.clear.frame(width: Metrics.playGlyph, height: Metrics.playGlyph).contentShape(.circle)
                 }
                 .buttonStyle(.plain)

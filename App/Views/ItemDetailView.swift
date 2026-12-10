@@ -104,7 +104,7 @@ private struct DetailContent: View {
             },
         ]
         if item.type.isPlayable, item.userData?.resumePosition != nil {
-            actions.append(DetailAction(title: "Play from Beginning", symbol: "arrow.counterclockwise") { model.play(item, from: 0) })
+            actions.append(DetailAction(title: "Play from Beginning", symbol: "arrow.counterclockwise") { model.play(item, from: 0, source: "detail-\(item.id)") })
         }
         if Platform.opensLinks, let trailer = item.remoteTrailers?.lazy.compactMap({ $0.url.flatMap(URL.init(string:)) }).first {
             actions.append(DetailAction(title: "Watch Trailer", symbol: "film") { openURL(trailer) })

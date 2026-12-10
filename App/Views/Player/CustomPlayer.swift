@@ -11,13 +11,25 @@ struct CustomPlayer: View {
     @State private var hideTask: Task<Void, Never>?
     #if os(iOS)
     @Environment(PictureInPicture.self) private var pip
-    @GestureState private var pull: CGFloat = 0
     #else
     @FocusState private var videoFocused: Bool
     #endif
 
     var body: some View {
         let engine = model.player.engine
+        #if os(iOS)
+        screen(engine)
+            .statusBarHidden()
+            .onAppear(perform: pip.playerShown)
+            .onAppear(perform: poke)
+        #else
+        screen(engine)
+            .onExitCommand { controlsVisible ? hide() : close() }
+            .onAppear(perform: poke)
+        #endif
+    }
+
+    private func screen(_ engine: AetherEngine) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
             AetherPlayerSurface(engine: engine).ignoresSafeArea()
@@ -26,34 +38,25 @@ struct CustomPlayer: View {
                 Diagnostics(engine: engine).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             #if os(iOS)
+            if pip.isActive { PictureInPicturePlaceholder() }
             touchTarget
+            PlayerChrome(engine: engine, speed: $speed, visible: controlsVisible, poke: poke, holdOpen: holdOpen, close: close)
             #else
             remoteTarget
-            #endif
             PlayerChrome(engine: engine, speed: $speed, visible: controlsVisible, poke: poke, holdOpen: holdOpen, close: close)
+            #endif
         }
         .persistentSystemOverlays(controlsVisible ? .automatic : .hidden)
-        #if os(iOS)
-        .statusBarHidden(!controlsVisible)
-        .offset(y: pull)
-        .onAppear(perform: pip.playerShown)
-        #else
-        .onExitCommand { controlsVisible ? hide() : close() }
-        #endif
-        .onAppear(perform: poke)
     }
 
     #if os(iOS)
-    /// Tap toggles the controls, a double tap on either half skips, a pinch fills or fits, a pull down closes.
+    /// Tap toggles the controls, a double tap on either half skips, a pinch fills or fits. Pulling down to close is the zoom transition's.
     private var touchTarget: some View {
         HStack(spacing: 0) {
             tapZone(skip: -10)
             tapZone(skip: 30)
         }
         .ignoresSafeArea()
-        .gesture(DragGesture(minimumDistance: 30)
-            .updating($pull) { drag, pull, _ in pull = max(0, drag.translation.height) }
-            .onEnded { if $0.translation.height > 120 { close() } })
         .simultaneousGesture(MagnifyGesture().onEnded {
             model.player.engine.videoGravity = $0.magnification > 1 ? .resizeAspectFill : .resizeAspect
         })
@@ -106,3 +109,17 @@ struct CustomPlayer: View {
         withAnimation { controlsVisible = false }
     }
 }
+
+#if os(iOS)
+/// Where the picture was, while it plays in the window, as in Apple's player.
+private struct PictureInPicturePlaceholder: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "pip").font(.system(size: 44, weight: .light))
+            Text("Playing in Picture in Picture").font(.subheadline)
+        }
+        .foregroundStyle(.white.opacity(0.5))
+        .allowsHitTesting(false)
+    }
+}
+#endif
