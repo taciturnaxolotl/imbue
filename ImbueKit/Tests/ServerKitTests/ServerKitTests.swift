@@ -90,17 +90,23 @@ import Testing
 
     @Test func mapsJellyfinIndexToContainerIndex() throws {
         let item = try JSON.decoder.decode(Item.self, from: Data(Self.episode.utf8))
-        let plan = PlaybackPlan(item: item, mediaSource: item.mediaSources![0], method: .directPlay,
+        let source = item.mediaSources![0]
+        let sidecar = SidecarSubtitle(streamIndex: 0, url: URL(string: "http://x/0.srt")!, name: "srt", language: nil)
+        let plan = PlaybackPlan(item: item, mediaSource: source, delivery: .directPlay,
                                 streamURL: URL(string: "http://x")!, headers: [:], playSessionID: nil, startPosition: nil,
-                                sidecarSubtitles: [], maxBitrate: nil, audioStreamIndex: nil, subtitleStreamIndex: nil)
+                                sidecarSubtitles: [sidecar], audioStream: nil, subtitleStream: nil)
         #expect(plan.containerIndex(of: 1) == 0)
         #expect(plan.containerIndex(of: 2) == 1)
         #expect(plan.containerIndex(of: 3) == 2)
         #expect(plan.containerIndex(of: 5) == 4, "a hidden embedded stream at 4 still occupies container index 3")
         #expect(plan.containerIndex(of: 0) == nil)
         #expect(plan.containerIndex(of: 4) == nil)
-        #expect(plan.defaultAudioStream?.codec == "eac3")
-        #expect(plan.defaultSubtitleStream?.isExternal == true)
+        let streams = source.streams
+        #expect(plan.route(of: streams[0]) == .sidecar(ordinal: 0))
+        #expect(plan.route(of: streams[3]) == .embedded(containerIndex: 2))
+        var burned = streams[3]
+        burned.deliveryMethod = "Encode"
+        #expect(plan.route(of: burned) == .burnedIn)
     }
 
     @Test func imageURLFallsBackToSeriesPoster() throws {

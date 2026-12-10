@@ -47,7 +47,7 @@ struct LiveServerTests {
         #expect(bytes.count == 1024)
 
         let progress = PlaybackProgress(plan: plan, position: 12, isPaused: false,
-                                        audioStreamIndex: plan.defaultAudioStream?.index, subtitleStreamIndex: nil)
+                                        audioStreamIndex: plan.audioStream?.index, subtitleStreamIndex: nil)
         try await client.report(.start, progress)
         try await client.report(.progress, progress)
         try await client.report(.stop, progress)
@@ -60,10 +60,10 @@ struct LiveServerTests {
         let original = try await client.playbackPlan(for: try #require(movies.first))
         let heavy = try await movies.asyncFirst { try await client.item($0.id).mediaSources?.first?.bitrate ?? 0 > 2_000_000 }
         let movie = try #require(heavy, "no movie over 2 Mb/s to cap")
-        #expect(original.method == .directPlay)
+        #expect(original.delivery == .directPlay)
 
         let plan = try await client.playbackPlan(for: movie, quality: .capped(megabits: 1))
-        #expect(plan.method == .transcode, "stream url \(plan.streamURL)")
+        #expect(plan.delivery == .transcode(maxBitrate: 1_000_000), "stream url \(plan.streamURL)")
         var request = URLRequest(url: plan.streamURL)
         plan.headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         let (body, response) = try await URLSession.shared.data(for: request)

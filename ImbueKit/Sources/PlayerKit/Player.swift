@@ -21,6 +21,7 @@ public final class Player {
 
     @ObservationIgnored private var reporter: PlaybackReporter?
     @ObservationIgnored private var session: (client: JellyfinClient, settings: PlayerSettings)?
+    @ObservationIgnored private var renegotiation: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
 
     public init() throws {
@@ -45,15 +46,28 @@ public final class Player {
         engine.seekEvents.sink { [weak self] event in
             if case .landed = event.outcome { self?.reportProgress() }
         }.store(in: &subscriptions)
+
+        // Picks made in AVKit's own menus land here too, so the engine's selection is the one to follow.
+        engine.$activeAudioTrackIndex.removeDuplicates().sink { [weak self] id in
+            guard let self, let id, let stream = plan?.mediaSource.streams(.audio).first(where: { self.engineTrackID(for: $0) == id }) else { return }
+            audioStream = stream
+            reportProgress()
+        }.store(in: &subscriptions)
+        engine.$activeSubtitleTrackIndex.removeDuplicates().dropFirst().sink { [weak self] id in
+            guard let self, let plan, subtitleStream.flatMap(plan.route) != .burnedIn else { return }
+            subtitleStream = id.flatMap { id in plan.mediaSource.streams(.subtitle).first { self.engineTrackID(for: $0) == id } }
+            reportProgress()
+        }.store(in: &subscriptions)
     }
 
     /// Loads and starts the plan. Throws the engine's load error; a `CancellationError` means a newer load replaced this one.
     public func play(_ plan: PlaybackPlan, reportingTo client: JellyfinClient, settings: PlayerSettings) async throws {
+        renegotiation?.cancel()
         endReporting()
         self.plan = plan
         session = (client, settings)
-        audioStream = plan.defaultAudioStream
-        subtitleStream = plan.defaultSubtitleStream
+        audioStream = plan.audioStream
+        subtitleStream = plan.subtitleStream
 
         engine.setNowPlayingInfo(Self.nowPlayingInfo(for: plan.item))
         engine.setExternalMetadata(Self.metadata(for: plan.item))
@@ -61,7 +75,7 @@ public final class Player {
             url: plan.streamURL,
             startPosition: plan.startPosition,
             options: options(for: plan, settings: settings),
-            audioSourceStreamIndex: audioStream.flatMap { plan.engineTrackID(for: $0) }.map(Int32.init)
+            audioSourceStreamIndex: audioStream.flatMap(engineTrackID).map(Int32.init)
         )
         guard self.plan?.item.id == plan.item.id, reporter == nil else { return }
 
@@ -72,39 +86,53 @@ public final class Player {
 
     public func select(audio stream: MediaStream) {
         guard let plan else { return }
-        if plan.method == .transcode { return renegotiate(audio: stream, subtitle: subtitleStream) }
-        guard let id = plan.engineTrackID(for: stream) else { return }
+        if case .transcode = plan.delivery { return renegotiate(audio: stream, subtitle: subtitleStream) }
+        guard let id = engineTrackID(for: stream) else { return }
         audioStream = stream
         engine.selectAudioTrack(index: id)
-        reportProgress()
     }
 
     public func select(subtitle stream: MediaStream?) {
         guard let plan else { return }
-        // A transcode burns picture subtitles into the video, so changing one means a new transcode.
-        if plan.method == .transcode, [stream, subtitleStream].contains(where: { $0?.isBitmapSubtitle ?? false }) {
+        // A burned-in subtitle is part of the video, so changing to or from one means a new transcode.
+        if [stream, subtitleStream].contains(where: { $0.flatMap(plan.route) == .burnedIn }) {
             return renegotiate(audio: audioStream, subtitle: stream)
         }
         if let stream {
-            guard let id = plan.engineTrackID(for: stream) else { return }
+            guard let id = engineTrackID(for: stream) else { return }
             engine.selectSubtitleTrack(index: id)
         } else {
             engine.clearSubtitle()
         }
-        subtitleStream = stream
-        reportProgress()
     }
 
     /// Asks the server for a new transcode with these tracks, picking up where playback is now.
     private func renegotiate(audio: MediaStream?, subtitle: MediaStream?) {
-        guard let plan, let session else { return }
+        guard let plan, let session, case .transcode(let cap) = plan.delivery else { return }
         let position = engine.clock.currentTime
-        Task {
-            guard let next = try? await session.client.playbackPlan(
-                for: plan.item, quality: plan.maxBitrate.map { .capped(megabits: max(1, $0 / 1_000_000)) } ?? .original,
-                mediaSourceID: plan.mediaSource.id, startPosition: position,
-                audioStreamIndex: audio?.index, subtitleStreamIndex: subtitle?.index ?? -1) else { return }
-            try? await play(next, reportingTo: session.client, settings: session.settings)
+        renegotiation?.cancel()
+        renegotiation = Task {
+            do {
+                let next = try await session.client.playbackPlan(
+                    for: plan.item, delivery: .transcode(maxBitrate: cap), mediaSourceID: plan.mediaSource.id,
+                    startPosition: position, audioStreamIndex: audio?.index, subtitleStreamIndex: subtitle?.index ?? -1)
+                try Task.checkCancellation()
+                try await play(next, reportingTo: session.client, settings: session.settings)
+            } catch {
+                guard !Task.isCancelled else { return }
+                EngineLog.emit("[imbue] track change renegotiation failed: \(error)", category: .engine)
+            }
+        }
+    }
+
+    /// The engine's id for a Jellyfin stream, or nil where the engine never sees it (burned in, not in this plan).
+    func engineTrackID(for stream: MediaStream) -> Int? {
+        guard let plan else { return nil }
+        if stream.type == .audio { return plan.containerIndex(of: stream.index) }
+        return switch plan.route(of: stream) {
+        case .embedded(let index): index
+        case .sidecar(let ordinal): AetherEngine.externalSubtitleTrackIDBase + ordinal
+        case .burnedIn, nil: nil
         }
     }
 
@@ -115,6 +143,7 @@ public final class Player {
 
     /// Ends the session, telling the server where the viewer stopped.
     public func stop() {
+        renegotiation?.cancel()
         endReporting()
         plan = nil
         engine.stop()
@@ -147,7 +176,9 @@ public final class Player {
         options.externalSubtitles = plan.sidecarSubtitles.map {
             ExternalSubtitleTrack(url: $0.url, name: $0.name, language: $0.language, httpHeaders: plan.headers)
         }
-        options.initialSubtitleTrackID = subtitleStream.flatMap { plan.engineTrackID(for: $0) }
+        options.initialSubtitleTrackID = subtitleStream.flatMap(engineTrackID)
+        // A cold server transcode can take most of a minute to produce its first segment.
+        if case .transcode = plan.delivery { options.nativeRemoteHLSReadinessBudgetSeconds = 90 }
         #if os(tvOS)
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         options.matchContentEnabled = window?.avDisplayManager.isDisplayCriteriaMatchingEnabled ?? true
@@ -177,16 +208,5 @@ public final class Player {
             info[MPMediaItemPropertyArtist] = [series, item.episodeLabel].compactMap { $0 }.joined(separator: " · ")
         }
         return info
-    }
-}
-
-extension PlaybackPlan {
-    /// The engine's id for a Jellyfin stream: the container index for embedded streams, the
-    /// registered sidecar id for external ones.
-    @MainActor func engineTrackID(for stream: MediaStream) -> Int? {
-        if let ordinal = sidecarSubtitles.firstIndex(where: { $0.streamIndex == stream.index }) {
-            return AetherEngine.externalSubtitleTrackIDBase + ordinal
-        }
-        return containerIndex(of: stream.index)
     }
 }

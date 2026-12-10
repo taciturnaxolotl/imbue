@@ -23,11 +23,27 @@ public enum StreamingQuality: Codable, Sendable, Hashable {
 
 /// Everything the player needs to play one item, and to report on it.
 public struct PlaybackPlan: Sendable {
-    public enum Method: String, Sendable { case directPlay = "DirectPlay", transcode = "Transcode" }
+    public enum Delivery: Sendable, Equatable {
+        case directPlay
+        /// A server transcode, negotiated under this cap in bits per second.
+        case transcode(maxBitrate: Int)
+
+        var playMethod: String { self == .directPlay ? "DirectPlay" : "Transcode" }
+    }
+
+    /// Where a subtitle stream reaches the player, as the server decided it.
+    public enum SubtitleRoute: Sendable, Equatable {
+        /// In the container, at this ffmpeg stream index.
+        case embedded(containerIndex: Int)
+        /// A separate file: the plan's `sidecarSubtitles[ordinal]`.
+        case sidecar(ordinal: Int)
+        /// Drawn into the video by the server; changing it means a new transcode.
+        case burnedIn
+    }
 
     public let item: Item
     public let mediaSource: MediaSource
-    public let method: Method
+    public let delivery: Delivery
     public let streamURL: URL
     /// Sent by the engine on every request. Direct play urls carry no token; Jellyfin's HLS
     /// transcode urls keep the one it puts in every segment url anyway.
@@ -35,10 +51,9 @@ public struct PlaybackPlan: Sendable {
     public let playSessionID: String?
     public let startPosition: TimeInterval?
     public let sidecarSubtitles: [SidecarSubtitle]
-    /// The cap a transcode was negotiated under, so a track change can renegotiate with the same one.
-    public let maxBitrate: Int?
-    public let audioStreamIndex: Int?
-    public let subtitleStreamIndex: Int?
+    /// The tracks this plan was negotiated with: the viewer's pick, else the server's default.
+    public let audioStream: MediaStream?
+    public let subtitleStream: MediaStream?
 
     /// The ffmpeg stream index for a Jellyfin stream index. Jellyfin numbers external subtitles in the
     /// same sequence (first on current servers) and can leave gaps where a library hides embedded
@@ -49,13 +64,10 @@ public struct PlaybackPlan: Sendable {
         return jellyfinIndex - streams.count { $0.isExternal == true && $0.index < jellyfinIndex }
     }
 
-    public var defaultAudioStream: MediaStream? {
-        let audio = mediaSource.streams(.audio)
-        return audio.first { $0.index == (audioStreamIndex ?? mediaSource.defaultAudioStreamIndex) } ?? audio.first
-    }
-
-    public var defaultSubtitleStream: MediaStream? {
-        (subtitleStreamIndex ?? mediaSource.defaultSubtitleStreamIndex).flatMap { index in mediaSource.streams.first { $0.index == index } }
+    public func route(of subtitle: MediaStream) -> SubtitleRoute? {
+        if let ordinal = sidecarSubtitles.firstIndex(where: { $0.streamIndex == subtitle.index }) { return .sidecar(ordinal: ordinal) }
+        if subtitle.deliveryMethod == "Encode" { return .burnedIn }
+        return containerIndex(of: subtitle.index).map { .embedded(containerIndex: $0) }
     }
 }
 
@@ -77,7 +89,7 @@ public struct PlaybackProgress: Encodable, Sendable {
         mediaSourceID = plan.mediaSource.id
         playSessionID = plan.playSessionID
         positionTicks = Ticks.ticks(max(0, position))
-        playMethod = plan.method.rawValue
+        playMethod = plan.delivery.playMethod
         self.isPaused = isPaused
         self.audioStreamIndex = audioStreamIndex
         self.subtitleStreamIndex = subtitleStreamIndex
@@ -85,39 +97,32 @@ public struct PlaybackProgress: Encodable, Sendable {
 }
 
 extension JellyfinClient {
-    /// Negotiates playback at the requested quality. `.auto` measures the link while it asks for the
-    /// original, and renegotiates a transcode only when the link can't carry the file.
+    /// Negotiates playback at the requested quality. The first ask is always for the original, which
+    /// also tells us its bitrate; only a file the cap or the measured link can't carry is asked for again
+    /// as a transcode. `subtitleStreamIndex` -1 turns subtitles off.
     public func playbackPlan(for item: Item, quality: StreamingQuality = .original, mediaSourceID: String? = nil,
                              startPosition: TimeInterval? = nil, audioStreamIndex: Int? = nil,
                              subtitleStreamIndex: Int? = nil) async throws -> PlaybackPlan {
-        let negotiate = { (cap: Int?) in
-            try await playbackPlan(for: item, maxBitrate: cap, mediaSourceID: mediaSourceID, startPosition: startPosition,
-                                   audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex)
+        async let link = quality == .auto ? try? Bandwidth.measure(self) : nil
+        let original = try await playbackPlan(for: item, delivery: .directPlay, mediaSourceID: mediaSourceID, startPosition: startPosition,
+                                              audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex)
+        let cap: Int? = switch quality {
+        case .original: nil
+        case .capped(let megabits): megabits * 1_000_000
+        case .auto: await link.map { Int($0 * StreamingQuality.linkShare) }
         }
-        // A transcode burns picture subtitles in, which slows its start; only do it when the viewer picked one.
-        let transcode = { (cap: Int, original: PlaybackPlan) in
-            let burnsDefault = subtitleStreamIndex == nil && original.defaultSubtitleStream.map(DeviceProfile.isBitmap) == true
-            return try await playbackPlan(for: item, maxBitrate: cap, mediaSourceID: mediaSourceID, startPosition: startPosition,
-                                          audioStreamIndex: audioStreamIndex, subtitleStreamIndex: burnsDefault ? -1 : subtitleStreamIndex)
+        guard let cap, let bitrate = original.mediaSource.bitrate, Double(bitrate) * StreamingQuality.headroom > Double(cap) else {
+            return original
         }
-        switch quality {
-        case .original:
-            return try await negotiate(nil)
-        case .capped(let megabits):
-            let original = try await negotiate(nil)
-            guard let bitrate = original.mediaSource.bitrate, bitrate > megabits * 1_000_000 else { return original }
-            return try await transcode(megabits * 1_000_000, original)
-        case .auto:
-            async let link = try? measureBandwidth()
-            let original = try await negotiate(nil)
-            guard let link = await link, let bitrate = original.mediaSource.bitrate,
-                  link < Double(bitrate) * StreamingQuality.headroom else { return original }
-            return try await transcode(Int(link * StreamingQuality.linkShare), original)
-        }
+        // Burning in picture subtitles slows a transcode's start, so only a picture subtitle the viewer picked is kept.
+        let burnsDefault = subtitleStreamIndex == nil && original.subtitleStream?.isBitmapSubtitle == true
+        return try await playbackPlan(for: item, delivery: .transcode(maxBitrate: cap), mediaSourceID: mediaSourceID,
+                                      startPosition: startPosition, audioStreamIndex: audioStreamIndex,
+                                      subtitleStreamIndex: burnsDefault ? -1 : subtitleStreamIndex)
     }
 
-    func playbackPlan(for item: Item, maxBitrate: Int?, mediaSourceID: String?, startPosition: TimeInterval?,
-                      audioStreamIndex: Int?, subtitleStreamIndex: Int?) async throws -> PlaybackPlan {
+    public func playbackPlan(for item: Item, delivery: PlaybackPlan.Delivery, mediaSourceID: String?, startPosition: TimeInterval?,
+                             audioStreamIndex: Int?, subtitleStreamIndex: Int?) async throws -> PlaybackPlan {
         struct Request: Encodable {
             let userID: String
             let mediaSourceID: String?
@@ -135,11 +140,11 @@ extension JellyfinClient {
             let errorCode: String?
         }
 
-        let profile = DeviceProfile(maxBitrate: maxBitrate)
+        let profile = DeviceProfile.for(delivery)
         let response: Response = try await transport.post("Items/\(item.id)/PlaybackInfo", body: Request(
             userID: session.user.id, mediaSourceID: mediaSourceID, deviceProfile: profile,
             maxStreamingBitrate: profile.maxStreamingBitrate, audioStreamIndex: audioStreamIndex,
-            subtitleStreamIndex: subtitleStreamIndex, enableTranscoding: maxBitrate != nil))
+            subtitleStreamIndex: subtitleStreamIndex, enableTranscoding: delivery != .directPlay))
         if let error = response.errorCode { throw JellyfinError.notDirectPlayable(reason: error) }
         guard let source = response.mediaSources.first(where: { $0.id == mediaSourceID }) ?? response.mediaSources.first else {
             throw JellyfinError.notDirectPlayable(reason: "no media sources")
@@ -150,12 +155,14 @@ extension JellyfinClient {
             guard stream.deliveryMethod == "External", let url = stream.deliveryURL.flatMap(transport.resolve) else { return nil }
             return SidecarSubtitle(streamIndex: stream.index, url: url, name: stream.label, language: stream.language)
         }
+        let transcodeURL = delivery == .directPlay ? nil : source.transcodingURL.flatMap(transport.absolute)
+        let audio = source.streams(.audio)
+        let subtitleIndex = subtitleStreamIndex ?? source.defaultSubtitleStreamIndex
 
-        let transcodeURL = maxBitrate == nil ? nil : source.transcodingURL.flatMap(transport.absolute)
         return PlaybackPlan(
             item: item,
             mediaSource: source,
-            method: transcodeURL == nil ? .directPlay : .transcode,
+            delivery: transcodeURL == nil ? .directPlay : delivery,
             streamURL: transcodeURL ?? transport.url("Videos/\(item.id)/stream", [
                 "static": "true", "mediaSourceId": source.id, "playSessionId": response.playSessionID,
             ]),
@@ -163,9 +170,8 @@ extension JellyfinClient {
             playSessionID: response.playSessionID,
             startPosition: startPosition ?? item.userData?.resumePosition,
             sidecarSubtitles: sidecars,
-            maxBitrate: transcodeURL == nil ? nil : maxBitrate,
-            audioStreamIndex: audioStreamIndex,
-            subtitleStreamIndex: subtitleStreamIndex
+            audioStream: audio.first { $0.index == (audioStreamIndex ?? source.defaultAudioStreamIndex) } ?? audio.first,
+            subtitleStream: source.streams(.subtitle).first { $0.index == subtitleIndex }
         )
     }
 
@@ -180,7 +186,7 @@ extension JellyfinClient {
         }
         let rough = try await probe(256_000)
         guard rough > 20_000_000 else { return rough }
-        return try await probe(min(20_000_000, Int(rough / 8 / 2)))
+        return try await probe(4_000_000)
     }
 
     public func report(_ kind: PlaybackProgress.Kind, _ progress: PlaybackProgress) async throws {
@@ -217,9 +223,6 @@ struct DeviceProfile: Encodable {
     static let textSubtitles = ["srt", "subrip", "ass", "ssa", "vtt", "webvtt"]
     static let bitmapSubtitles = ["pgs", "pgssub", "dvdsub", "vobsub", "dvbsub", "dvb_subtitle"]
 
-    static func isBitmap(_ stream: MediaStream) -> Bool {
-        stream.isExternal != true && bitmapSubtitles.contains(stream.codec?.lowercased() ?? "")
-    }
 
     let name = "imbue"
     let maxStreamingBitrate: Int
@@ -228,13 +231,47 @@ struct DeviceProfile: Encodable {
     let transcodingProfiles: [Transcoding]
     let subtitleProfiles: [Subtitle]
 
-    init(maxBitrate: Int?) {
-        maxStreamingBitrate = maxBitrate ?? Self.unlimited
-        maxStaticBitrate = maxBitrate ?? Self.unlimited
-        transcodingProfiles = maxBitrate == nil ? [] : [Transcoding()]
-        // A transcode can't carry embedded subtitles: text goes out as files, pictures are burned in.
-        subtitleProfiles = maxBitrate == nil
-            ? Self.embeddedSubtitles.map { Subtitle(format: $0, method: "Embed") } + Self.textSubtitles.map { Subtitle(format: $0, method: "External") }
-            : Self.textSubtitles.map { Subtitle(format: $0, method: "External") } + Self.bitmapSubtitles.map { Subtitle(format: $0, method: "Encode") }
+    static func `for`(_ delivery: PlaybackPlan.Delivery) -> DeviceProfile {
+        switch delivery {
+        case .directPlay: directPlay
+        case .transcode(let cap): transcode(cap: cap)
+        }
+    }
+
+    static let directPlay = DeviceProfile(
+        maxStreamingBitrate: unlimited, maxStaticBitrate: unlimited, transcodingProfiles: [],
+        subtitleProfiles: embeddedSubtitles.map { Subtitle(format: $0, method: "Embed") } + textSubtitles.map { Subtitle(format: $0, method: "External") })
+
+    /// A transcode can't carry embedded subtitles: text goes out as files, pictures are burned in.
+    static func transcode(cap: Int) -> DeviceProfile {
+        DeviceProfile(
+            maxStreamingBitrate: cap, maxStaticBitrate: cap, transcodingProfiles: [Transcoding()],
+            subtitleProfiles: textSubtitles.map { Subtitle(format: $0, method: "External") } + bitmapSubtitles.map { Subtitle(format: $0, method: "Encode") })
+    }
+}
+
+/// The last link measurement per server, reused for a few minutes so back-to-back plays start without probing.
+enum Bandwidth {
+    private static let cache = Cache()
+    static let lifetime: Duration = .seconds(300)
+
+    static func measure(_ client: JellyfinClient) async throws -> Double {
+        let server = client.session.server
+        if let cached = await cache.value(for: server) { return cached }
+        let measured = try await client.measureBandwidth()
+        await cache.store(measured, for: server)
+        return measured
+    }
+
+    private actor Cache {
+        private var entries: [URL: (bitsPerSecond: Double, at: ContinuousClock.Instant)] = [:]
+
+        func value(for server: URL) -> Double? {
+            entries[server].flatMap { ContinuousClock.now - $0.at < Bandwidth.lifetime ? $0.bitsPerSecond : nil }
+        }
+
+        func store(_ value: Double, for server: URL) {
+            entries[server] = (value, .now)
+        }
     }
 }
