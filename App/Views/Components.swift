@@ -3,11 +3,11 @@ import SwiftUI
 
 /// The icon's dark-appearance palette: blue washes over a near-black.
 extension Color {
-    static let imbueAccent = Color(.displayP3, red: 0.578, green: 0.648, blue: 0.919)
+    static let imbueAccent = Color(.displayP3, red: 0.636, green: 0.718, blue: 0.96)
     static let imbueDeep = Color(.displayP3, red: 0.336, green: 0.432, blue: 0.82)
     static let imbueInk = Color(.displayP3, red: 0.121, green: 0.182, blue: 0.434)
     static let imbueCream = Color(.displayP3, red: 0.936, green: 0.915, blue: 0.864)
-    static let imbueIconBackground = Color(.displayP3, red: 0.073, green: 0.067, blue: 0.085)
+    static let imbueIconBackground = Color(.displayP3, red: 0.068, green: 0.101, blue: 0.23)
     static let imbueBackground = Color(.displayP3, red: 0.05, green: 0.046, blue: 0.06)
     static let imbueSecondary = Color(white: 0.6)
     static let imbueFill = Color(.displayP3, red: 0.12, green: 0.115, blue: 0.14)
