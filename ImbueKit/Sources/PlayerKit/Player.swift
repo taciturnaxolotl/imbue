@@ -4,9 +4,11 @@ import AVFoundation
 import Foundation
 import MediaPlayer
 import ServerKit
+#if canImport(UIKit)
+import UIKit
+#endif
 #if os(tvOS)
 import AVKit
-import UIKit
 #endif
 
 /// The app's one engine, and the bridge between a Jellyfin `PlaybackPlan` and it: picks load options,
@@ -46,6 +48,14 @@ public final class Player {
         engine.seekEvents.sink { [weak self] event in
             if case .landed = event.outcome { self?.reportProgress() }
         }.store(in: &subscriptions)
+
+        #if canImport(UIKit)
+        // A paused video the background policy released comes back paused, ready to play, rather than
+        // leaving AVKit on an item the engine no longer feeds.
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { [weak self] _ in self?.restoreAfterBackground() }
+            .store(in: &subscriptions)
+        #endif
 
         // Picks made in AVKit's own menus land here too, so the engine's selection is the one to follow.
         engine.$activeAudioTrackIndex.removeDuplicates().sink { [weak self] id in
@@ -141,6 +151,11 @@ public final class Player {
         case .sidecar(let ordinal): AetherEngine.externalSubtitleTrackIDBase + ordinal
         case .burnedIn, nil: nil
         }
+    }
+
+    private func restoreAfterBackground() {
+        guard plan != nil, engine.needsForegroundVideoRestore else { return }
+        Task { _ = try? await engine.reloadAtCurrentPosition { $0.autoplay = false } }
     }
 
     public func skip(by seconds: Double) {
