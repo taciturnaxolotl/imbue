@@ -79,7 +79,9 @@ struct LoginView: View {
                 }
                 .listRowBackground(canSubmit ? Color.imbueCream : Color.imbueFill)
             }
+            #if os(iOS)
             .scrollContentBackground(.hidden)
+            #endif
             .onSubmit { Task { server == nil ? await connect() : await signIn() } }
             .task {
                 scanning = true
