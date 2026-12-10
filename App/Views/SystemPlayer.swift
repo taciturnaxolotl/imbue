@@ -23,7 +23,9 @@ struct SystemPlayer: UIViewControllerRepresentable {
 
     final class Presenter: UIViewController {
         let controller: Controller
-        private var wantsActive = false
+        /// Set only when a present had to wait for the window; a later appearance (such as the one
+        /// after AVKit's own swipe-to-dismiss) must not bring the player back.
+        private var presentPending = false
 
         init(controller: Controller) {
             self.controller = controller
@@ -35,18 +37,23 @@ struct SystemPlayer: UIViewControllerRepresentable {
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            setActive(wantsActive)
+            if presentPending { present() }
         }
 
         func setActive(_ active: Bool) {
-            wantsActive = active
-            if active { present() } else if controller.presentingViewController != nil { controller.leave() }
+            if active { present() } else {
+                presentPending = false
+                if controller.presentingViewController != nil { controller.leave() }
+            }
         }
 
         func present(completion: (() -> Void)? = nil) {
-            guard controller.presentingViewController == nil, let root = view.window?.rootViewController else {
+            guard controller.presentingViewController == nil else { return completion?() ?? () }
+            guard let root = view.window?.rootViewController else {
+                presentPending = true
                 return completion?() ?? ()
             }
+            presentPending = false
             var top = root
             while let next = top.presentedViewController { top = next }
             controller.prepareToPresent()
