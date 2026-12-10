@@ -39,7 +39,7 @@ struct RootTabs: View {
     var body: some View {
         TabView {
             Tab("Home", systemImage: "house") { NavigationStack { HomeView() } }
-            Tab("Search", systemImage: "magnifyingglass", role: .search) { NavigationStack { SearchView() } }
+            Tab("Search", systemImage: "magnifyingglass") { NavigationStack { SearchView() } }
             Tab("Settings", systemImage: "gear") { NavigationStack { SettingsView() } }
         }
     }
