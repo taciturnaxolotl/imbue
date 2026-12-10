@@ -19,6 +19,7 @@ public final class Player {
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
 
     public init() throws {
+        EngineLogFile.install()
         engine = try AetherEngine()
         engine.nativeAudioSessionActivationEnabled = true
         engine.ownsVideoNowPlayingSession = true
