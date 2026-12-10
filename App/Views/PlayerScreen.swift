@@ -3,7 +3,33 @@ import PlayerKit
 import ServerKit
 import SwiftUI
 
+/// Apple's player screen wherever AVPlayer carries the video; our own chrome on the software route.
 struct PlayerScreen: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        RouteSwitch(engine: model.player.engine)
+    }
+}
+
+private struct RouteSwitch: View {
+    @Environment(AppModel.self) private var model
+    @ObservedObject var engine: AetherEngine
+
+    var body: some View {
+        if engine.videoRoute != .software, let player = engine.currentAVPlayer {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                SystemPlayer(engine: engine, player: player) { model.player.stop() }
+            }
+        } else {
+            CustomPlayer()
+        }
+    }
+}
+
+/// Our own chrome, for the software route and while a load hasn't picked a route yet.
+private struct CustomPlayer: View {
     @Environment(AppModel.self) private var model
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?

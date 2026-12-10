@@ -28,8 +28,7 @@ public final class Player {
         engine = try AetherEngine()
         engine.nativeAudioSessionActivationEnabled = true
         engine.deactivatesAudioSessionOnStop = true
-        engine.ownsVideoNowPlayingSession = true
-        engine.ownsVideoNowPlayingCommands = true
+        // AVKit owns Now Playing on the native route; the engine owns it on the software route.
         engine.ownsSoftwareNowPlaying = true
         // No subtitle offset control, so no read-ahead: on Matroska that reader downloads the video a second time.
         engine.maximumSubtitleAdvanceSeconds = 0
@@ -57,6 +56,7 @@ public final class Player {
         subtitleStream = plan.defaultSubtitleStream
 
         engine.setNowPlayingInfo(Self.nowPlayingInfo(for: plan.item))
+        engine.setExternalMetadata(Self.metadata(for: plan.item))
         try await engine.load(
             url: plan.streamURL,
             startPosition: plan.startPosition,
@@ -144,6 +144,8 @@ public final class Player {
         options.audioBridgeMode = settings.losslessAudio ? .lossless : .surroundCompat
         options.dolbyVisionHandling = settings.convertDolbyVisionProfile7 ? .automatic : .baseLayerOnlyForProfile7
         options.prepareNativeSubtitles = true
+        options.nativeAudioTrackMenu = true
+        options.serveIFramePlaylist = true
         options.skipsContainerAttachments = true
         options.forwardBufferSegments = 30
         options.externalSubtitles = plan.sidecarSubtitles.map {
@@ -155,6 +157,22 @@ public final class Player {
         options.matchContentEnabled = window?.avDisplayManager.isDisplayCriteriaMatchingEnabled ?? true
         #endif
         return options
+    }
+
+    private static func metadata(for item: Item) -> [AVMetadataItem] {
+        func entry(_ identifier: AVMetadataIdentifier, _ value: String?) -> AVMetadataItem? {
+            guard let value else { return nil }
+            let entry = AVMutableMetadataItem()
+            entry.identifier = identifier
+            entry.value = value as NSString
+            entry.extendedLanguageTag = "und"
+            return entry
+        }
+        return [
+            entry(.commonIdentifierTitle, item.seriesName ?? item.name),
+            entry(.iTunesMetadataTrackSubTitle, item.seriesName == nil ? nil : [item.episodeLabel, item.name].compactMap { $0 }.joined(separator: " · ")),
+            entry(.commonIdentifierDescription, item.overview),
+        ].compactMap { $0 }
     }
 
     private static func nowPlayingInfo(for item: Item) -> [String: Any] {
