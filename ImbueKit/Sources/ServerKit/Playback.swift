@@ -211,6 +211,17 @@ extension JellyfinClient {
 struct DeviceProfile: Encodable {
     struct DirectPlay: Encodable { let type = "Video" }
     struct Subtitle: Encodable { let format: String; let method: String }
+    struct Codec: Encodable {
+        struct Condition: Encodable {
+            let condition = "EqualsAny"
+            let property = "VideoRangeType"
+            let value: String
+            let isRequired = false
+        }
+        let type = "Video"
+        let codec = "hevc"
+        let conditions: [Condition]
+    }
     struct Transcoding: Encodable {
         let type = "Video"
         // MPEG-TS segments: AVPlayer gives an fMP4 init segment only 3 s, less than a cold server transcode needs.
@@ -235,6 +246,8 @@ struct DeviceProfile: Encodable {
     let maxStreamingBitrate: Int
     let maxStaticBitrate: Int
     let directPlayProfiles = [DirectPlay()]
+    /// HDR survives an HEVC transcode instead of being tone mapped to SDR; AVPlayer maps it for SDR screens.
+    let codecProfiles = [Codec(conditions: [.init(value: "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithHLG|DOVIWithSDR|DOVIWithHDR10Plus|DOVIWithEL|DOVIWithELHDR10Plus|DOVIInvalid")])]
     let transcodingProfiles: [Transcoding]
     let subtitleProfiles: [Subtitle]
 
