@@ -43,14 +43,32 @@ import Testing
         #expect(plan.engineTrackID(for: burned) == nil)
     }
 
-    @Test func transcodeEmbeddedSubtitleHasNoRoute() {
+    @Test func transcodeEmbeddedSubtitleNeedsRenegotiation() {
         let plan = Self.plan(.transcode(maxBitrate: 1))
         var embedded = Self.source.streams[3]
-        #expect(plan.route(of: embedded) == nil)
+        #expect(plan.route(of: embedded) == .renegotiate)
         embedded.deliveryMethod = .embed
-        #expect(plan.route(of: embedded) == nil)
+        #expect(plan.route(of: embedded) == .renegotiate)
         #expect(plan.engineTrackID(for: embedded) == nil)
         #expect(plan.route(of: Self.source.streams[0]) == .sidecar(ordinal: 0))
+    }
+
+    @Test func transcodeDroppedSubtitleHasNoRoute() {
+        var dropped = Self.source.streams[3]
+        dropped.deliveryMethod = .drop
+        #expect(Self.plan(.transcode(maxBitrate: 1)).route(of: dropped) == nil)
+    }
+
+    @Test func directPlayEncodedSubtitleHasNoRoute() {
+        var encoded = Self.source.streams[3]
+        encoded.deliveryMethod = .encode
+        #expect(Self.plan(.directPlay).route(of: encoded) == nil)
+    }
+
+    @Test func planSubtitlesAreTheRoutedOnes() {
+        #expect(Self.plan(.directPlay).subtitles.map(\.index) == [0, 3])
+        #expect(Self.plan(.directPlay, sidecars: []).subtitles.map(\.index) == [3], "an external without a url")
+        #expect(Self.plan(.transcode(maxBitrate: 1), sidecars: []).subtitles.map(\.index) == [0, 3])
     }
 
     @Test func undeliveredSubtitleHasNoRoute() {

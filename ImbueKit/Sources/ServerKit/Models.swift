@@ -90,10 +90,6 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
         case movies
         case tvShows = "tvshows"
         case homeVideos = "homevideos"
-        case boxSets = "boxsets"
-        case music
-        case musicVideos = "musicvideos"
-        case playlists
         case other
     }
 
@@ -162,6 +158,12 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     /// Season 0, where servers file a show's extras.
     public var isSpecials: Bool { type == .season && indexNumber == 0 }
 
+    /// A stub of the series above an episode or season, to navigate to.
+    public var series: Item? {
+        guard type.belongsToSeries, let seriesID else { return nil }
+        return Item(id: seriesID, name: seriesName ?? "Series", type: .series)
+    }
+
     /// Whether the item has art of its own of this kind, without the parent fallbacks `imageURL` makes.
     public func hasImage(_ kind: ImageKind) -> Bool {
         kind == .backdrop ? backdropImageTags?.isEmpty == false : imageTags?[kind.rawValue] != nil
@@ -189,7 +191,6 @@ public enum UserFlag: Sendable {
 
 public struct MediaURL: Codable, Sendable, Hashable {
     public var url: String?
-    public var name: String?
 }
 
 public struct Page<Element: Sendable & Decodable>: Sendable, Decodable {
@@ -199,14 +200,9 @@ public struct Page<Element: Sendable & Decodable>: Sendable, Decodable {
 
 public struct MediaSource: Codable, Sendable, Hashable, Identifiable {
     public let id: String
-    public var name: String?
     public var path: String?
-    public var container: String?
     public var size: Int64?
     public var bitrate: Int?
-    public var runTimeTicks: Int64?
-    public var supportsDirectPlay: Bool?
-    public var supportsDirectStream: Bool?
     public var mediaStreams: [MediaStream]?
     public var defaultAudioStreamIndex: Int?
     public var defaultSubtitleStreamIndex: Int?
@@ -214,6 +210,13 @@ public struct MediaSource: Codable, Sendable, Hashable, Identifiable {
 
     public var streams: [MediaStream] { mediaStreams ?? [] }
     public func streams(_ kind: MediaStream.Kind) -> [MediaStream] { streams.filter { $0.type == kind } }
+
+    public var videoStream: MediaStream? { streams(.video).first }
+
+    /// The default audio track, else the first.
+    public var audioStream: MediaStream? {
+        streams(.audio).first { $0.index == defaultAudioStreamIndex } ?? streams(.audio).first
+    }
 }
 
 public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
@@ -249,7 +252,6 @@ public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
     public var videoRangeType: String?
     public var audioSpatialFormat: String?
     public var channelLayout: String?
-    public var bitRate: Int?
     public var realFrameRate: Double?
     public var averageFrameRate: Double?
 

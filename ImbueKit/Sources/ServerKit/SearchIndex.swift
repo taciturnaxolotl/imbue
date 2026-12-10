@@ -37,13 +37,14 @@ public struct SearchIndex: Sendable {
         vocabulary = postings.map { ($0.key, $0.value) }
     }
 
-    /// Best matches first. Every word of the query has to match somewhere.
+    /// Best matches first. Every word of the query has to match somewhere; empty once the task is cancelled.
     public func search(_ query: String, limit: Int = 60) -> [Item] {
         let terms = Self.words(query)
         guard !terms.isEmpty else { return [] }
         // Entries still in the running, with the sum of each term's best match so far.
         var totals: [Int: Double]?
         for term in terms {
+            guard !Task.isCancelled else { return [] }
             var best: [Int: Double] = [:]
             for (word, postings) in vocabulary {
                 let quality = Self.match(term, word)
@@ -111,18 +112,8 @@ public struct SearchIndex: Sendable {
 }
 
 extension JellyfinClient {
-    /// Every movie, show and episode with the fields search reads: the first page for the count, the rest at once.
+    /// Every movie, show and episode, with the fields search reads.
     public func searchIndex() async throws -> SearchIndex {
-        let query = ItemQuery(types: [.movie, .series, .episode], recursive: true, limit: 500)
-        let first = try await items(query)
-        let rest = try await withThrowingTaskGroup(of: (Int, [Item]).self) { group in
-            for start in stride(from: query.limit, to: first.totalRecordCount, by: query.limit) {
-                var page = query
-                page.startIndex = start
-                group.addTask { (start, try await items(page).items) }
-            }
-            return try await group.reduce(into: [Int: [Item]]()) { $0[$1.0] = $1.1 }
-        }
-        return SearchIndex(items: first.items + rest.keys.sorted().flatMap { rest[$0] ?? [] })
+        try await SearchIndex(items: all(ItemQuery(types: [.movie, .series, .episode], recursive: true, limit: 500)))
     }
 }

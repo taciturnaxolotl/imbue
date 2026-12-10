@@ -11,7 +11,7 @@ struct SearchView: View {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 Suggestions(catalog: catalog) { query = $0 }
             } else {
-                SearchResults(index: catalog.index, query: query)
+                SearchResults(catalog: catalog, query: query)
             }
         }
         .searchable(text: $query, prompt: "Titles, plots, genres, years")
@@ -22,7 +22,8 @@ struct SearchView: View {
 }
 
 /// The search index and the browse rows drawn from it, worked out once per load.
-private struct Catalog: Sendable {
+private struct Catalog: Sendable, Identifiable {
+    let id = UUID()
     let index: SearchIndex
     let genres: [String]
     /// A handful of unwatched titles, reshuffled each time the library loads.
@@ -41,25 +42,34 @@ private struct Catalog: Sendable {
 }
 
 private struct SearchResults: View {
-    let index: SearchIndex
+    let catalog: Catalog
     let query: String
     @State private var results: (query: String, items: [Item])?
+
+    private struct Key: Hashable {
+        let catalog: Catalog.ID
+        let query: String
+    }
 
     var body: some View {
         ItemGrid(items: results?.items ?? [])
             .overlay {
                 if let results, results.query == query, results.items.isEmpty { ContentUnavailableView.search(text: query) }
             }
-            .task(id: query) {
+            .task(id: Key(catalog: catalog.id, query: query)) {
                 // Waits out a burst of keystrokes, then matches off the main actor.
                 try? await Task.sleep(for: .milliseconds(120))
                 guard !Task.isCancelled else { return }
-                let index = index, query = query
-                let items = await Task.detached { index.search(query) }.value
+                let items = await search(catalog.index, for: query)
                 guard !Task.isCancelled else { return }
                 results = (query, items)
             }
     }
+}
+
+/// Matches on the concurrent pool, stopping early when the calling task is cancelled.
+@concurrent private func search(_ index: SearchIndex, for query: String) async -> [Item] {
+    index.search(query)
 }
 
 /// What the tab shows before there's a query: genre chips, unwatched picks and the best rated.

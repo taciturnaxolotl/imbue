@@ -86,8 +86,8 @@ public struct PlaybackPlan: Sendable {
         case embedded(containerIndex: Int)
         /// A separate file: the plan's `sidecarSubtitles[ordinal]`.
         case sidecar(ordinal: Int)
-        /// Drawn into the video by the server; changing it means a new transcode.
-        case burnedIn
+        /// Only a new transcode changes it: burned into the video, or left out of this one.
+        case renegotiate
     }
 
     public let request: PlaybackRequest
@@ -115,15 +115,18 @@ public struct PlaybackPlan: Sendable {
         return jellyfinIndex - streams.count { $0.isExternal == true && $0.index < jellyfinIndex }
     }
 
-    /// Nil for a subtitle the player never gets: dropped, external without a url, or embedded in a transcoded file.
+    /// Nil for a subtitle the viewer can't get from this plan: dropped, or not delivered in a direct play.
     public func route(of subtitle: MediaStream) -> SubtitleRoute? {
         if let ordinal = sidecarSubtitles.firstIndex(where: { $0.streamIndex == subtitle.index }) { return .sidecar(ordinal: ordinal) }
-        switch subtitle.deliveryMethod {
-        case .encode: return .burnedIn
-        case .embed, nil: return delivery == .directPlay ? containerIndex(of: subtitle.index).map { .embedded(containerIndex: $0) } : nil
-        case .external, .hls, .drop, .other: return nil
+        switch (delivery, subtitle.deliveryMethod) {
+        case (.directPlay, .embed), (.directPlay, nil): return containerIndex(of: subtitle.index).map { .embedded(containerIndex: $0) }
+        case (.directPlay, _), (.transcode, .drop): return nil
+        case (.transcode, _): return .renegotiate
         }
     }
+
+    /// The subtitle streams the viewer can pick in this plan.
+    public var subtitles: [MediaStream] { mediaSource.streams(.subtitle).filter { route(of: $0) != nil } }
 
     /// A transcode url with subtitles forced off. PlaybackInfo ignores -1 and falls back to the default
     /// subtitle; the stream url is what ffmpeg obeys.
@@ -186,28 +189,14 @@ extension JellyfinClient {
     }
 
     private func negotiate(_ request: PlaybackRequest, delivery: PlaybackPlan.Delivery) async throws -> PlaybackPlan {
-        struct Body: Encodable {
-            let userID: String
-            let mediaSourceID: String?
-            let deviceProfile: DeviceProfile
-            let maxStreamingBitrate: Int
-            let audioStreamIndex: Int?
-            let subtitleStreamIndex: Int?
-            let enableDirectPlay = true
-            let enableDirectStream = true
-            let enableTranscoding: Bool
-        }
         struct Response: Decodable {
             let mediaSources: [MediaSource]
             let playSessionID: String?
             let errorCode: String?
         }
 
-        let profile = DeviceProfile(delivery)
-        let response: Response = try await transport.post("Items/\(request.item.id)/PlaybackInfo", body: Body(
-            userID: session.user.id, mediaSourceID: request.mediaSourceID, deviceProfile: profile,
-            maxStreamingBitrate: profile.maxStreamingBitrate, audioStreamIndex: request.audio,
-            subtitleStreamIndex: request.subtitle.wireIndex, enableTranscoding: delivery != .directPlay))
+        let response: Response = try await transport.post("Items/\(request.item.id)/PlaybackInfo",
+                                                          body: PlaybackInfoBody(request, delivery: delivery, userID: session.user.id))
         if let error = response.errorCode { throw JellyfinError.playbackRefused(reason: error) }
         guard let source = response.mediaSources.first(where: { $0.id == request.mediaSourceID }) ?? response.mediaSources.first else {
             throw JellyfinError.playbackRefused(reason: "no media sources")
@@ -218,19 +207,26 @@ extension JellyfinClient {
             guard stream.deliveryMethod == .external, let url = stream.deliveryURL.flatMap({ transport.absolute($0, keepingToken: false) }) else { return nil }
             return SidecarSubtitle(streamIndex: stream.index, url: url, name: stream.label, language: stream.language)
         }
-        let transcodeURL = delivery == .directPlay ? nil : source.transcodingURL
-            .flatMap { transport.absolute($0, keepingToken: true) }
-            .map { request.subtitle == .off ? PlaybackPlan.subtitlesOff($0) : $0 }
+        let streamURL: URL
+        switch delivery {
+        case .directPlay:
+            streamURL = transport.url("Videos/\(request.item.id)/stream", [
+                "static": "true", "mediaSourceId": source.id, "playSessionId": response.playSessionID,
+            ])
+        case .transcode:
+            guard let url = source.transcodingURL.flatMap({ transport.absolute($0, keepingToken: true) }) else {
+                throw JellyfinError.playbackRefused(reason: "no transcode")
+            }
+            streamURL = request.subtitle == .off ? PlaybackPlan.subtitlesOff(url) : url
+        }
         let audio = source.streams(.audio)
         let subtitleIndex = request.subtitle.wireIndex ?? source.defaultSubtitleStreamIndex
 
         return PlaybackPlan(
             request: request,
             mediaSource: source,
-            delivery: transcodeURL == nil ? .directPlay : delivery,
-            streamURL: transcodeURL ?? transport.url("Videos/\(request.item.id)/stream", [
-                "static": "true", "mediaSourceId": source.id, "playSessionId": response.playSessionID,
-            ]),
+            delivery: delivery,
+            streamURL: streamURL,
             headers: transport.headers,
             playSessionID: response.playSessionID,
             sidecarSubtitles: sidecars,
@@ -263,8 +259,34 @@ extension JellyfinClient {
     }
 }
 
-/// Direct play anything (an empty container / codec list matches every file), plus an HLS
-/// transcode Jellyfin falls back to when the file is over `maxBitrate`.
+/// A PlaybackInfo ask for exactly one delivery, so the server never swaps a transcode for a direct play or back.
+struct PlaybackInfoBody: Encodable {
+    let userID: String
+    let mediaSourceID: String?
+    let deviceProfile: DeviceProfile
+    let maxStreamingBitrate: Int
+    let audioStreamIndex: Int?
+    let subtitleStreamIndex: Int?
+    let enableDirectPlay: Bool
+    let enableDirectStream: Bool
+    let enableTranscoding: Bool
+
+    init(_ request: PlaybackRequest, delivery: PlaybackPlan.Delivery, userID: String) {
+        let direct = delivery == .directPlay
+        self.userID = userID
+        mediaSourceID = request.mediaSourceID
+        deviceProfile = DeviceProfile(delivery)
+        maxStreamingBitrate = deviceProfile.maxStreamingBitrate
+        audioStreamIndex = request.audio
+        subtitleStreamIndex = request.subtitle.wireIndex
+        enableDirectPlay = direct
+        enableDirectStream = direct
+        enableTranscoding = !direct
+    }
+}
+
+/// Direct play anything (an empty container / codec list matches every file), or an HLS
+/// transcode under `maxBitrate`.
 struct DeviceProfile: Encodable {
     struct DirectPlay: Encodable { let type = "Video" }
     struct Subtitle: Encodable { let format: String; let method: MediaStream.Delivery }

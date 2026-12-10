@@ -40,12 +40,6 @@ extension Item {
     /// "46 min left" once started.
     public var remainingText: String? { remaining.map { "\(formatRuntime($0)) left" } }
 
-    /// A stub of the series above an episode or season, to navigate to.
-    public var series: Item? {
-        guard type.belongsToSeries, let seriesID else { return nil }
-        return Item(id: seriesID, name: seriesName ?? "Series", type: .series)
-    }
-
     /// Landscape art: an episode's own still first, then thumbs and backdrops.
     public var wideImageKinds: [ImageKind] {
         if type == .episode {
@@ -56,12 +50,6 @@ extension Item {
 }
 
 extension MediaSource {
-    public var videoStream: MediaStream? { streams(.video).first }
-
-    public var audioStream: MediaStream? {
-        streams(.audio).first { $0.index == defaultAudioStreamIndex } ?? streams(.audio).first
-    }
-
     /// "4K" or "HD" from the video stream's size.
     public var resolutionLabel: String? {
         guard let height = videoStream?.height else { return nil }

@@ -4,7 +4,7 @@ import ServerKit
 @MainActor
 extension PlaybackPlan {
     /// The engine's track id for a Jellyfin stream, or nil where the engine never sees it as that stream:
-    /// burned in, not delivered, not in this plan, or audio on a transcode, whose ids the engine makes up.
+    /// only a new transcode changes it, not delivered, not in this plan, or audio on a transcode, whose ids the engine makes up.
     func engineTrackID(for stream: MediaStream) -> Int? {
         switch stream.type {
         case .audio:
@@ -13,7 +13,7 @@ extension PlaybackPlan {
             switch route(of: stream) {
             case .embedded(let index): index
             case .sidecar(let ordinal): AetherEngine.externalSubtitleTrackIDBase + ordinal
-            case .burnedIn, nil: nil
+            case .renegotiate, nil: nil
             }
         default:
             nil

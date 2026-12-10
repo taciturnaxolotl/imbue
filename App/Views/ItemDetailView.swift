@@ -16,13 +16,21 @@ private struct DetailContent: View {
     @Environment(\.client) private var client
     @Environment(\.openURL) private var openURL
     let detail: ItemDetail
-    @State private var item: Item
+    /// Flags toggled here that the fetched item doesn't show yet.
+    @State private var pending: [UserFlag: Bool] = [:]
+    /// The latest request per flag; each waits for the one before so the server sees them in order.
+    @State private var requests: [UserFlag: Task<Void, Never>] = [:]
     @State private var overscroll: CGFloat = 0
     @State private var barOpacity: Double = 0
 
-    init(detail: ItemDetail) {
-        self.detail = detail
-        _item = State(initialValue: detail.item)
+    /// The fetched item with pending toggles applied.
+    private var item: Item {
+        guard !pending.isEmpty else { return detail.item }
+        var item = detail.item
+        var data = item.userData ?? UserData()
+        for (flag, on) in pending { data[keyPath: flag.field] = on }
+        item.userData = data
+        return item
     }
 
     var body: some View {
@@ -63,7 +71,9 @@ private struct DetailContent: View {
             overscroll = new.overscroll
             barOpacity = new.bar
         }
-        .onChange(of: detail.item) { _, fresh in item = fresh }
+        .onChange(of: detail.item) { _, fresh in
+            pending = pending.filter { fresh.userData?[keyPath: $0.key.field] != $0.value }
+        }
         .detailChrome(title: compactTitle, barOpacity: barOpacity, actions: actions, webURL: client.webURL(for: item))
     }
 
@@ -106,13 +116,14 @@ private struct DetailContent: View {
     private func toggle(_ flag: UserFlag) {
         let id = item.id
         let on = item.userData?[keyPath: flag.field] != true
-        item.userData = item.userData ?? UserData()
-        item.userData?[keyPath: flag.field] = on
-        Task {
+        pending[flag] = on
+        let previous = requests[flag]
+        requests[flag] = Task {
+            await previous?.value
             do {
                 try await model.set(flag, on, for: id)
             } catch {
-                item.userData?[keyPath: flag.field] = !on
+                if pending[flag] == on { pending[flag] = nil }
             }
         }
     }

@@ -43,9 +43,10 @@ final class AppModel {
     }
 
     func signOut() {
-        stopPlayback()
+        let reports = player.stop()
         let old = client
-        Task { await old?.logout() }
+        // The Stopped report needs the token, so the logout waits for it.
+        Task { await reports?.value; await old?.logout() }
         Keychain.session = nil
         client = nil
     }

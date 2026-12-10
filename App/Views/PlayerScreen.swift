@@ -217,7 +217,7 @@ private struct TrackMenus: View {
                 }
                 .simultaneousGesture(TapGesture().onEnded(opened))
             }
-            if let subtitles = source?.streams(.subtitle), !subtitles.isEmpty {
+            if let subtitles = player.plan?.subtitles, !subtitles.isEmpty {
                 Menu {
                     Picker("Subtitles", selection: Binding(get: { player.subtitleStream }, set: { player.select(subtitle: $0) })) {
                         Text("Off").tag(MediaStream?.none)

@@ -152,20 +152,26 @@ public struct JellyfinClient: Sendable {
         try await list("Shows/\(seriesID)/Episodes", ["seasonId": seasonID])
     }
 
-    /// Resume, next up, the latest in each video library and favorites, all fetched at once.
+    /// Resume, next up, the latest in each video library and favorites, all at once; only the library list is required.
     public func home() async throws -> Home {
-        async let resume = self.resume()
-        async let nextUp = self.nextUp()
-        async let favorites = self.favorites(limit: 24)
+        async let resume = (try? self.resume()) ?? []
+        async let nextUp = (try? self.nextUp()) ?? []
+        async let favorites = (try? self.favorites(limit: 24)) ?? []
         let libraries = try await views().filter { [.movies, .tvShows, .homeVideos, nil].contains($0.collectionType) }
-        let latest = try await withThrowingTaskGroup(of: (Int, [Item]).self) { group in
-            for (index, library) in libraries.enumerated() {
-                group.addTask { (index, try await self.latest(in: library.id)) }
-            }
-            let rows = try await group.reduce(into: [Int: [Item]]()) { $0[$1.0] = $1.1 }
-            return libraries.indices.map { Home.Latest(library: libraries[$0], items: rows[$0] ?? []) }
+        let latest = try await concurrentMap(libraries) { Home.Latest(library: $0, items: (try? await self.latest(in: $0.id)) ?? []) }
+        return await Home(resume: resume, nextUp: nextUp, latest: latest, favorites: favorites)
+    }
+
+    /// Every item `query` matches, `query.limit` at a time: the first page for the count, the rest at once.
+    public func all(_ query: ItemQuery) async throws -> [Item] {
+        let first = try await items(query)
+        let starts = Array(stride(from: query.startIndex + query.limit, to: first.totalRecordCount, by: query.limit))
+        let rest = try await concurrentMap(starts) { start in
+            var page = query
+            page.startIndex = start
+            return try await items(page).items
         }
-        return try await Home(resume: resume, nextUp: nextUp, latest: latest, favorites: favorites)
+        return first.items + rest.joined()
     }
 
     /// The full item, its similar titles, and for a series its seasons and the episode to play next.
@@ -224,6 +230,19 @@ public struct JellyfinClient: Sendable {
         var components = URLComponents(url: session.server.appending(path: "web/"), resolvingAgainstBaseURL: false)
         components?.fragment = "/details?id=\(item.id)"
         return components?.url
+    }
+}
+
+/// Transforms every element at once, keeping their order.
+private func concurrentMap<T: Sendable, U: Sendable>(_ elements: [T], _ transform: @escaping @Sendable (T) async throws -> U)
+    async throws -> [U] {
+    try await withThrowingTaskGroup(of: (Int, U).self) { group in
+        for (index, element) in elements.enumerated() {
+            group.addTask { (index, try await transform(element)) }
+        }
+        var results = [U?](repeating: nil, count: elements.count)
+        for try await (index, value) in group { results[index] = value }
+        return results.compactMap { $0 }
     }
 }
 

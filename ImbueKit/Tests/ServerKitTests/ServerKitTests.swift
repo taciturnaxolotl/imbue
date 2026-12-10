@@ -114,7 +114,7 @@ import Testing
         #expect(plan.route(of: streams[3]) == .embedded(containerIndex: 2))
         var burned = streams[3]
         burned.deliveryMethod = .encode
-        #expect(plan.route(of: burned) == .burnedIn)
+        #expect(plan.route(of: burned) == nil, "a direct play can't burn in")
     }
 
     @Test func imageURLFallsBackToSeriesPoster() throws {
@@ -164,7 +164,6 @@ import Testing
         #expect(source.path == "/media/Dracula (1931).mp4")
         #expect(source.streams(.video).first?.realFrameRate == 23.976025)
         #expect(source.streams(.audio).first?.channelLayout == "7.1")
-        #expect(source.streams(.audio).first?.bitRate == 4_000_000)
     }
 
     func client(server: String) -> JellyfinClient {
@@ -241,6 +240,19 @@ import Testing
         #expect(StreamingQuality.capped(megabits: 8).transcodeCap(bitrate: 20_000_000, link: nil) == 8_000_000)
         #expect(StreamingQuality.capped(megabits: 8).transcodeCap(bitrate: 6_000_000, link: nil) == nil)
         #expect(StreamingQuality.capped(megabits: 8).transcodeCap(bitrate: 6_500_000, link: nil) == 8_000_000, "inside the headroom")
+        #expect(StreamingQuality.capped(megabits: 8).transcodeCap(bitrate: 6_100_000, link: nil) == nil)
+    }
+
+    /// Under the cap but inside the headroom, the server would direct play a transcode request that still allowed it.
+    @Test func eachAskAllowsOnlyItsDelivery() throws {
+        let request = PlaybackRequest(item: Item(id: "1", name: "n", type: .movie))
+        let transcode = String(decoding: try JSON.encoder.encode(PlaybackInfoBody(request, delivery: .transcode(maxBitrate: 8_000_000), userID: "u")),
+                               as: UTF8.self)
+        #expect(transcode.contains(#""EnableDirectPlay":false"#) && transcode.contains(#""EnableDirectStream":false"#))
+        #expect(transcode.contains(#""EnableTranscoding":true"#))
+        let direct = String(decoding: try JSON.encoder.encode(PlaybackInfoBody(request, delivery: .directPlay, userID: "u")), as: UTF8.self)
+        #expect(direct.contains(#""EnableDirectPlay":true"#) && direct.contains(#""EnableDirectStream":true"#))
+        #expect(direct.contains(#""EnableTranscoding":false"#))
         #expect(StreamingQuality.capped(megabits: 8).transcodeCap(bitrate: nil, link: nil) == nil)
         #expect(StreamingQuality.auto.transcodeCap(bitrate: 20_000_000, link: 10_000_000) == 7_000_000)
         #expect(StreamingQuality.auto.transcodeCap(bitrate: 20_000_000, link: 100_000_000) == nil)
