@@ -27,6 +27,7 @@ final class AppModel {
             fatalError("AetherEngine failed to start: \(error)")
         }
         client = Keychain.session.map { JellyfinClient(session: $0) }
+        if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
     }
 
     func signIn(server: String, username: String, password: String) async throws {
@@ -34,6 +35,13 @@ final class AppModel {
                                                      password: password, device: Self.device)
         Keychain.session = session
         client = JellyfinClient(session: session)
+        recentServers = [session.server.absoluteString] + recentServers.filter { $0 != session.server.absoluteString }.prefix(4)
+    }
+
+    /// Servers signed in to before, newest first, offered again on the login screen.
+    var recentServers: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "recentServers") ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "recentServers") }
     }
 
     func signOut() {
