@@ -102,6 +102,8 @@ public struct PlaybackPlan: Sendable {
     /// The tracks this plan was negotiated with: the viewer's pick, else the server's default.
     public let audioStream: MediaStream?
     public let subtitleStream: MediaStream?
+    /// The item's skippable segments, fetched once with the first plan and carried through renegotiations.
+    public internal(set) var segments: [MediaSegment] = []
 
     public var item: Item { request.item }
     public var startPosition: TimeInterval? { request.startPosition ?? item.userData?.resumePosition }
@@ -127,6 +129,8 @@ public struct PlaybackPlan: Sendable {
 
     /// The subtitle streams the viewer can pick in this plan.
     public var subtitles: [MediaStream] { mediaSource.streams(.subtitle).filter { route(of: $0) != nil } }
+
+    public func segment(at time: TimeInterval) -> MediaSegment? { segments.first { $0.contains(time) } }
 
     /// A transcode url with subtitles forced off. PlaybackInfo ignores -1 and falls back to the default
     /// subtitle; the stream url is what ffmpeg obeys.
@@ -167,15 +171,19 @@ public struct PlaybackProgress: Encodable, Sendable {
 extension JellyfinClient {
     /// Negotiates playback at the requested quality. The first ask is always for the original, which
     /// also tells us its bitrate; only a file the cap or the measured link can't carry is asked for again
-    /// as a transcode.
+    /// as a transcode. Segments are best effort: none on a server without a segment provider or a failed fetch.
     public func playbackPlan(_ request: PlaybackRequest, quality: StreamingQuality) async throws -> PlaybackPlan {
         async let link = quality == .auto ? try? Bandwidth.measure(self) : nil
-        let original = try await negotiate(request, delivery: .directPlay)
-        guard let cap = quality.transcodeCap(bitrate: original.mediaSource.bitrate, link: await link) else { return original }
-        // Burning in picture subtitles slows a transcode's start, so only a picture subtitle the viewer picked is kept.
-        var request = request
-        if request.subtitle == .serverDefault, original.subtitleStream?.isBitmapSubtitle == true { request.subtitle = .off }
-        return try await negotiate(request, delivery: .transcode(maxBitrate: cap))
+        async let segments = (try? mediaSegments(for: request.item.id)) ?? []
+        var plan = try await negotiate(request, delivery: .directPlay)
+        if let cap = quality.transcodeCap(bitrate: plan.mediaSource.bitrate, link: await link) {
+            // Burning in picture subtitles slows a transcode's start, so only a picture subtitle the viewer picked is kept.
+            var request = request
+            if request.subtitle == .serverDefault, plan.subtitleStream?.isBitmapSubtitle == true { request.subtitle = .off }
+            plan = try await negotiate(request, delivery: .transcode(maxBitrate: cap))
+        }
+        plan.segments = await segments
+        return plan
     }
 
     /// The same item, source and delivery with other tracks, picking up at `position`.
@@ -185,7 +193,9 @@ extension JellyfinClient {
         request.startPosition = position
         request.audio = audio
         request.subtitle = subtitle
-        return try await negotiate(request, delivery: plan.delivery)
+        var next = try await negotiate(request, delivery: plan.delivery)
+        next.segments = plan.segments
+        return next
     }
 
     private func negotiate(_ request: PlaybackRequest, delivery: PlaybackPlan.Delivery) async throws -> PlaybackPlan {

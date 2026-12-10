@@ -1,6 +1,7 @@
 import AVKit
 import AetherEngine
 import Combine
+import PlayerKit
 import SwiftUI
 
 /// Apple's own player screen for the AVPlayer routes: system scrubber with thumbnails, track menus,
@@ -8,13 +9,15 @@ import SwiftUI
 /// presents AVKit's controller itself from the window's top-most controller, with nothing of ours
 /// underneath, so its own swipe-to-dismiss and rotation behave as they do in Apple's apps. The
 /// controller follows the engine's AVPlayer across reloads; only a close by the viewer ends playback.
+/// On tvOS it adds a Skip action over marked segments, and track menus where AVKit's own can't switch.
 struct SystemPlayer: UIViewControllerRepresentable {
+    @Environment(AppModel.self) private var model
     let engine: AetherEngine
     let isActive: Bool
     let onClose: () -> Void
 
     func makeUIViewController(context: Context) -> Presenter {
-        Presenter(controller: Controller(engine: engine, onClose: onClose))
+        Presenter(controller: Controller(engine: engine, model: model, onClose: onClose))
     }
 
     func updateUIViewController(_ presenter: Presenter, context: Context) {
@@ -63,19 +66,23 @@ struct SystemPlayer: UIViewControllerRepresentable {
 
     final class Controller: AVPlayerViewController, @preconcurrency AVPlayerViewControllerDelegate {
         private let engine: AetherEngine
+        private let model: AppModel
         private let onClose: () -> Void
         weak var presenter: Presenter?
         private var leaving = false
         private var subscriptions: Set<AnyCancellable> = []
 
-        init(engine: AetherEngine, onClose: @escaping () -> Void) {
+        init(engine: AetherEngine, model: AppModel, onClose: @escaping () -> Void) {
             self.engine = engine
+            self.model = model
             self.onClose = onClose
             super.init(nibName: nil, bundle: nil)
             modalPresentationStyle = .fullScreen
             delegate = self
             #if os(tvOS)
             appliesPreferredDisplayCriteriaAutomatically = false
+            track { $0.contextualActions = $0.skipActions() }
+            track { $0.transportBarCustomMenuItems = $0.trackMenus() }
             #endif
             engine.$currentAVPlayer.sink { [weak self] player in
                 self?.player = player
@@ -117,6 +124,45 @@ struct SystemPlayer: UIViewControllerRepresentable {
         #if os(iOS)
         func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ controller: AVPlayerViewController) -> Bool {
             false
+        }
+        #endif
+
+        #if os(tvOS)
+        /// Applies `update` now, and again each time the observable state it read changes.
+        private func track(_ update: @escaping @MainActor (Controller) -> Void) {
+            withObservationTracking { update(self) } onChange: { [weak self] in
+                Task { @MainActor in self?.track(update) }
+            }
+        }
+
+        private func skipActions() -> [UIAction] {
+            let player = model.player
+            guard model.settings.segmentSkipping == .ask, let segment = player.skippableSegment else { return [] }
+            return [UIAction(title: segment.skipTitle, image: UIImage(systemName: "forward.end.fill")) { _ in player.skipSegment() }]
+        }
+
+        /// AVKit's menus switch a direct play's tracks itself, but a transcode carries one audio track and only
+        /// the subtitles the server sent as files, so there the picks go through a renegotiation.
+        private func trackMenus() -> [UIMenuElement] {
+            let player = model.player
+            guard let plan = player.plan, plan.delivery != .directPlay else { return [] }
+            func pick(_ title: String, _ on: Bool, _ select: @escaping () -> Void) -> UIAction {
+                UIAction(title: title, state: on ? .on : .off) { _ in select() }
+            }
+            var menus: [UIMenuElement] = []
+            let audio = plan.mediaSource.streams(.audio)
+            if audio.count > 1 {
+                menus.append(UIMenu(title: "Audio", image: UIImage(systemName: "waveform"), children: audio.map { stream in
+                    pick(stream.label, stream.id == player.audioStream?.id) { player.select(audio: stream) }
+                }))
+            }
+            if !plan.subtitles.isEmpty {
+                let off = pick("Off", player.subtitleStream == nil) { player.select(subtitle: nil) }
+                menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: [off] + plan.subtitles.map { stream in
+                    pick(stream.label, stream.id == player.subtitleStream?.id) { player.select(subtitle: stream) }
+                }))
+            }
+            return menus
         }
         #endif
 
