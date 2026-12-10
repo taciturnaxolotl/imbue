@@ -154,28 +154,32 @@ private struct PlayerChrome: View {
 }
 
 /// The only part of the chrome that follows the ~10 Hz clock, so the rest doesn't re-render with it.
+/// Until the first frame is up the clock hasn't reached the start position, so the bar holds it and ignores touches.
 private struct Timeline: View {
-    let engine: AetherEngine
+    @Environment(AppModel.self) private var model
+    @ObservedObject var engine: AetherEngine
     @ObservedObject var clock: PlaybackClock
     let poke: () -> Void
     @State private var scrub: Double?
 
     var body: some View {
-        let duration = max(engine.duration, 1)
-        let position = scrub ?? clock.currentTime
+        let ready = engine.hasFirstFrameReadyForDisplay
+        let duration = max(engine.duration, model.player.plan?.item.runtime ?? 0, 1)
+        let position = scrub ?? (ready ? clock.currentTime : model.player.plan?.startPosition ?? 0)
         VStack(spacing: 4) {
             #if os(iOS)
             Slider(value: Binding(get: { position }, set: { scrub = $0; poke() }), in: 0...duration) { editing in
                 guard !editing, let target = scrub else { return }
                 Task { await engine.seek(to: target); scrub = nil }
             }
+            .disabled(!ready)
             #else
             ProgressView(value: min(position, duration), total: duration)
             #endif
             HStack {
                 Text(formatTime(position))
                 Spacer()
-                Text("-" + formatTime(max(0, engine.duration - position)))
+                Text("-" + formatTime(max(0, duration - position)))
             }
             .font(.caption.monospacedDigit())
         }

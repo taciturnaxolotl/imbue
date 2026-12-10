@@ -30,6 +30,8 @@ public final class Player {
         engine.ownsVideoNowPlayingSession = true
         engine.ownsVideoNowPlayingCommands = true
         engine.ownsSoftwareNowPlaying = true
+        // No subtitle offset control, so no read-ahead: on Matroska that reader downloads the video a second time.
+        engine.maximumSubtitleAdvanceSeconds = 0
 
         // `$state` publishes in willSet, so the new state is passed along rather than re-read.
         engine.$state.removeDuplicates().sink { [weak self] state in
@@ -116,6 +118,8 @@ public final class Player {
         options.audioBridgeMode = settings.losslessAudio ? .lossless : .surroundCompat
         options.dolbyVisionHandling = settings.convertDolbyVisionProfile7 ? .automatic : .baseLayerOnlyForProfile7
         options.prepareNativeSubtitles = true
+        options.skipsContainerAttachments = true
+        options.forwardBufferSegments = 30
         options.externalSubtitles = plan.sidecarSubtitles.map {
             ExternalSubtitleTrack(url: $0.url, name: $0.name, language: $0.language, httpHeaders: plan.headers)
         }
