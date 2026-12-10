@@ -4,16 +4,11 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
 
     var body: some View {
         @Bindable var model = model
         Form {
-            Section("Account") {
-                LabeledContent("Server", value: client.session.serverName)
-                LabeledContent("User", value: client.session.user.name)
-                Button("Sign out", role: .destructive) { model.signOut() }
-            }
+            AccountSection()
             Section {
                 Picker("Streaming quality", selection: $model.settings.streamingQuality) {
                     Text("Auto").tag(StreamingQuality.auto)
@@ -46,6 +41,17 @@ struct SettingsView: View {
                 Picker("Picture subtitles in HDR", selection: $model.settings.hdrBitmapSubtitleOpacity) {
                     ForEach([0.6, 0.7, 0.8, 0.9, 1], id: \.self) { Text("\(Int($0 * 100))%").tag($0) }
                 }
+            }
+            Section {
+                Picker("Intros and credits", selection: $model.settings.segmentSkipping) {
+                    Text("Show Skip button").tag(PlayerSettings.SegmentSkipping.ask)
+                    Text("Skip automatically").tag(PlayerSettings.SegmentSkipping.automatic)
+                    Text("Don't skip").tag(PlayerSettings.SegmentSkipping.never)
+                }
+            } header: {
+                Text("Skipping")
+            } footer: {
+                Text("Needs a server that marks intros, recaps and credits, for example with the Intro Skipper plugin. Automatic skipping skips each one once, and not when you go back into it.")
             }
             Section {
                 Toggle("Show playback diagnostics", isOn: $model.settings.showsDiagnostics)

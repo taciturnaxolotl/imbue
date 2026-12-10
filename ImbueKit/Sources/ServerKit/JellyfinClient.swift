@@ -190,6 +190,29 @@ public struct JellyfinClient: Sendable {
         return try await ItemDetail(item: full, seasons: seasons, nextEpisode: next, similar: similar)
     }
 
+    // MARK: account
+
+    /// What Settings shows about the signed-in user beyond the session: their picture, role and the server's version.
+    public struct Account: Sendable, Hashable {
+        public let imageURL: URL?
+        public let isAdministrator: Bool
+        public let serverVersion: String
+    }
+
+    public func account() async throws -> Account {
+        struct Me: Decodable { struct Policy: Decodable { let isAdministrator: Bool }; let primaryImageTag: String?; let policy: Policy? }
+        async let me: Me = transport.get("Users/Me")
+        async let info: ServerInfo = transport.get("System/Info/Public")
+        let (user, server) = try await (me, info)
+        let image = user.primaryImageTag.map {
+            transport.url("Users/\(session.user.id)/Images/Primary", ["tag": $0, "maxWidth": "240", "quality": "90"])
+        }
+        return Account(imageURL: image, isAdministrator: user.policy?.isAdministrator ?? false, serverVersion: server.version)
+    }
+
+    /// The server's own web dashboard.
+    public var webURL: URL { session.server.appending(path: "web/") }
+
     // MARK: user data
 
     public func set(_ flag: UserFlag, _ on: Bool, item id: Item.ID) async throws {
@@ -227,7 +250,7 @@ public struct JellyfinClient: Sendable {
 
     /// The item's page in Jellyfin's own web client.
     public func webURL(for item: Item) -> URL? {
-        var components = URLComponents(url: session.server.appending(path: "web/"), resolvingAgainstBaseURL: false)
+        var components = URLComponents(url: webURL, resolvingAgainstBaseURL: false)
         components?.fragment = "/details?id=\(item.id)"
         return components?.url
     }
