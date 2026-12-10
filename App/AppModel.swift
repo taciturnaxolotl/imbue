@@ -50,7 +50,7 @@ final class AppModel {
         playTask?.cancel()
         playTask = Task {
             do {
-                let plan = try await client.playbackPlan(for: item, startPosition: start)
+                let plan = try await client.playbackPlan(for: item, quality: settings.streamingQuality, startPosition: start)
                 try Task.checkCancellation()
                 try await player.play(plan, reportingTo: client, settings: settings)
             } catch {

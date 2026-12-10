@@ -67,6 +67,14 @@ struct Transport: Sendable {
         return components.url!
     }
 
+    /// A server-relative url made absolute, query kept as Jellyfin wrote it.
+    func absolute(_ relative: String) -> URL? {
+        if let url = URL(string: relative), url.scheme != nil { return url }
+        var root = server.absoluteString
+        while root.hasSuffix("/") { root.removeLast() }
+        return URL(string: root + (relative.hasPrefix("/") ? relative : "/" + relative))
+    }
+
     /// A server-relative delivery url (subtitles) made absolute. Jellyfin appends the token as
     /// `ApiKey`; it's dropped because the auth header already carries it.
     func resolve(_ deliveryURL: String) -> URL? {

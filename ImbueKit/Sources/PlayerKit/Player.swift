@@ -20,6 +20,7 @@ public final class Player {
     public private(set) var subtitleStream: MediaStream?
 
     @ObservationIgnored private var reporter: PlaybackReporter?
+    @ObservationIgnored private var session: (client: JellyfinClient, settings: PlayerSettings)?
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
 
     public init() throws {
@@ -51,6 +52,7 @@ public final class Player {
     public func play(_ plan: PlaybackPlan, reportingTo client: JellyfinClient, settings: PlayerSettings) async throws {
         endReporting()
         self.plan = plan
+        session = (client, settings)
         audioStream = plan.defaultAudioStream
         subtitleStream = plan.defaultSubtitleStream
 
@@ -69,21 +71,45 @@ public final class Player {
     }
 
     public func select(audio stream: MediaStream) {
-        guard let id = plan?.engineTrackID(for: stream) else { return }
+        guard let plan else { return }
+        if plan.method == .transcode { return renegotiate(audio: stream, subtitle: subtitleStream) }
+        guard let id = plan.engineTrackID(for: stream) else { return }
         audioStream = stream
         engine.selectAudioTrack(index: id)
         reportProgress()
     }
 
     public func select(subtitle stream: MediaStream?) {
+        guard let plan else { return }
+        // A transcode burns picture subtitles into the video, so changing one means a new transcode.
+        if plan.method == .transcode, [stream, subtitleStream].contains(where: { $0.map(Self.isBitmap) ?? false }) {
+            return renegotiate(audio: audioStream, subtitle: stream)
+        }
         if let stream {
-            guard let id = plan?.engineTrackID(for: stream) else { return }
+            guard let id = plan.engineTrackID(for: stream) else { return }
             engine.selectSubtitleTrack(index: id)
         } else {
             engine.clearSubtitle()
         }
         subtitleStream = stream
         reportProgress()
+    }
+
+    /// Asks the server for a new transcode with these tracks, picking up where playback is now.
+    private func renegotiate(audio: MediaStream?, subtitle: MediaStream?) {
+        guard let plan, let session else { return }
+        let position = engine.clock.currentTime
+        Task {
+            guard let next = try? await session.client.playbackPlan(
+                for: plan.item, quality: plan.maxBitrate.map { .capped(megabits: max(1, $0 / 1_000_000)) } ?? .original,
+                mediaSourceID: plan.mediaSource.id, startPosition: position,
+                audioStreamIndex: audio?.index, subtitleStreamIndex: subtitle?.index ?? -1) else { return }
+            try? await play(next, reportingTo: session.client, settings: session.settings)
+        }
+    }
+
+    private static func isBitmap(_ stream: MediaStream) -> Bool {
+        stream.isExternal != true && ["pgssub", "pgs", "dvdsub", "vobsub", "dvbsub", "dvb_subtitle"].contains(stream.codec?.lowercased() ?? "")
     }
 
     public func skip(by seconds: Double) {

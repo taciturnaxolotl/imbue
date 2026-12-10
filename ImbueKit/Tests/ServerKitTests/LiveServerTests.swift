@@ -53,6 +53,24 @@ struct LiveServerTests {
         try await client.report(.stop, progress)
     }
 
+    @Test func transcodesUnderACap() async throws {
+        let client = try await signIn()
+        #expect(try await client.measureBandwidth() > 0)
+        let movies = try await client.items(ItemQuery(types: [.movie], recursive: true, limit: 20)).items
+        let original = try await client.playbackPlan(for: try #require(movies.first))
+        let heavy = try await movies.asyncFirst { try await client.item($0.id).mediaSources?.first?.bitrate ?? 0 > 2_000_000 }
+        let movie = try #require(heavy, "no movie over 2 Mb/s to cap")
+        #expect(original.method == .directPlay)
+
+        let plan = try await client.playbackPlan(for: movie, quality: .capped(megabits: 1))
+        #expect(plan.method == .transcode, "stream url \(plan.streamURL)")
+        var request = URLRequest(url: plan.streamURL)
+        plan.headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        let (body, response) = try await URLSession.shared.data(for: request)
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        #expect(String(decoding: body.prefix(7), as: UTF8.self) == "#EXTM3U")
+    }
+
     @Test func homeRowsAndShows() async throws {
         let client = try await signIn()
         _ = try await client.resume()
@@ -69,5 +87,12 @@ struct LiveServerTests {
         }
         let results = try await client.search("the")
         #expect(!results.isEmpty)
+    }
+}
+
+extension Sequence where Element: Sendable {
+    func asyncFirst(where predicate: (Element) async throws -> Bool) async rethrows -> Element? {
+        for element in self where try await predicate(element) { return element }
+        return nil
     }
 }
