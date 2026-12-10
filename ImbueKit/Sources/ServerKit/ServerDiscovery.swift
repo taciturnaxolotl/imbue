@@ -23,22 +23,23 @@ public enum ServerDiscovery {
         defer { session.invalidateAndCancel() }
 
         // Settles as soon as every more likely candidate has failed, not when the slowest one times out.
-        let best = await withTaskGroup(of: (Int, DiscoveredServer?).self) { group -> DiscoveredServer? in
+        let answers = await withTaskGroup(of: (Int, Result<DiscoveredServer, any Error>).self) { group in
             for (rank, url) in candidates.enumerated() {
-                group.addTask { (rank, await probe(url, device: device, session: session)) }
+                group.addTask { (rank, await Result { try await identify(url, device: device, session: session) }) }
             }
-            var answers: [Int: DiscoveredServer?] = [:]
+            var answers: [Int: Result<DiscoveredServer, any Error>] = [:]
             for await (rank, answer) in group {
                 answers[rank] = answer
                 for rank in candidates.indices {
                     guard let settled = answers[rank] else { break }
-                    if let server = settled { group.cancelAll(); return server }
+                    if case .success = settled { group.cancelAll(); return [settled] }
                 }
             }
-            return nil
+            return candidates.indices.compactMap { answers[$0] }
         }
-        guard let best else { throw JellyfinError.serverNotFound(input) }
-        return best
+        if case .success(let server) = answers.first { return server }
+        let errors = answers.compactMap { if case .failure(let error) = $0 { error } else { nil } }
+        throw JellyfinError.notJellyfin(host: candidates.first?.host() ?? input, reason: failureReason(errors))
     }
 
     /// Servers as they answer, each once. Finishes when every candidate has answered or timed out.
@@ -71,9 +72,35 @@ public enum ServerDiscovery {
 
     /// The server at `url`, if it answers as Jellyfin.
     static func probe(_ url: URL, device: DeviceIdentity, session: URLSession) async -> DiscoveredServer? {
+        try? await identify(url, device: device, session: session)
+    }
+
+    static func identify(_ url: URL, device: DeviceIdentity, session: URLSession) async throws -> DiscoveredServer {
         let transport = Transport(server: url, device: device, token: nil, urlSession: session)
-        guard let info = try? await transport.get("System/Info/Public", as: ServerInfo.self) else { return nil }
-        return DiscoveredServer(address: url, info: info)
+        return DiscoveredServer(address: url, info: try await transport.get("System/Info/Public", as: ServerInfo.self))
+    }
+
+    /// The most telling failure in a few words: a server that answered beats one that didn't.
+    static func failureReason(_ errors: [any Error]) -> String {
+        let answered = errors.first { $0 is DecodingError || $0 is JellyfinError }
+        return switch answered ?? errors.first {
+        case JellyfinError.http(let status, _)?: "HTTP \(status)"
+        case JellyfinError.unauthorized?: "HTTP 401"
+        case is DecodingError: "not a Jellyfin response"
+        case let error as URLError:
+            switch error.code {
+            case .cannotFindHost, .dnsLookupFailed: "host not found"
+            case .cannotConnectToHost: "connection refused"
+            case .timedOut: "timed out"
+            case .notConnectedToInternet, .networkConnectionLost: "no network connection"
+            case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                 .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot: "TLS failed"
+            case .appTransportSecurityRequiresSecureConnection: "blocked by App Transport Security"
+            default: error.localizedDescription
+            }
+        case let error?: error.localizedDescription
+        case nil: "no answer"
+        }
     }
 
     /// A throwaway session that gives up after `timeout`, so a silent address doesn't hold a search up.

@@ -36,7 +36,7 @@ public struct Session: Codable, Sendable, Hashable {
 
 public enum JellyfinError: Error, Sendable, LocalizedError {
     case invalidServerAddress(String)
-    case serverNotFound(String)
+    case notJellyfin(host: String, reason: String)
     /// The credentials or token were refused; the session is no longer usable.
     case unauthorized
     case http(status: Int, body: String)
@@ -46,7 +46,7 @@ public enum JellyfinError: Error, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidServerAddress(let address): "\"\(address)\" isn't a server address."
-        case .serverNotFound(let address): "No Jellyfin server answered at \"\(address)\"."
+        case .notJellyfin(let host, let reason): "\(host) doesn't appear to be a Jellyfin server: \(reason)"
         case .unauthorized: "The server didn't accept these credentials."
         case .http(let status, _): "The server answered with an error (\(status))."
         case .playbackRefused(let reason): "The server won't play this file (\(reason))."

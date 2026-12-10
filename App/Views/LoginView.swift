@@ -57,6 +57,7 @@ struct LoginView: View {
                     }
                     ServerSuggestions(found: found, recent: model.recentServers, scanning: scanning) { picked in
                         address = picked
+                        error = nil
                         Task { await connect() }
                     }
                 }
@@ -83,6 +84,7 @@ struct LoginView: View {
             .scrollContentBackground(.hidden)
             #endif
             .onSubmit { Task { server == nil ? await connect() : await signIn() } }
+            .onChange(of: [address, username, password]) { error = nil }
             .task {
                 scanning = true
                 for await server in ServerDiscovery.scan(device: AppModel.device) { found.append(server) }
@@ -94,13 +96,14 @@ struct LoginView: View {
         }
     }
 
+    /// A failed attempt stays disabled until the viewer changes what they typed.
     private var canSubmit: Bool {
-        !busy && (server == nil ? !address.isEmpty : !username.isEmpty)
+        !busy && error == nil && (server == nil ? !address.isEmpty : !username.isEmpty)
     }
 
     /// Checks the address really is a Jellyfin server (trying its usual ports) before asking for credentials.
     private func connect() async {
-        guard !address.isEmpty, !busy else { return }
+        guard canSubmit, server == nil else { return }
         busy = true
         defer { busy = false }
         do {
@@ -112,7 +115,7 @@ struct LoginView: View {
     }
 
     private func signIn() async {
-        guard let server, !username.isEmpty, !busy else { return }
+        guard canSubmit, let server else { return }
         busy = true
         defer { busy = false }
         do {
