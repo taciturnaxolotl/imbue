@@ -82,6 +82,11 @@ struct SystemPlayer: UIViewControllerRepresentable {
             cover.didMove(toParent: self)
         }
 
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            EngineLog.emit("[imbue] system player on screen", category: .engine)
+        }
+
         func leave() {
             leaving = true
             dismiss(animated: false)

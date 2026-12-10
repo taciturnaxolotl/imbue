@@ -9,6 +9,7 @@ struct PlayerScreen: View {
 
     var body: some View {
         RouteSwitch(engine: model.player.engine)
+            .onAppear { EngineLog.emit("[imbue] player cover on screen", category: .engine) }
     }
 }
 
@@ -25,7 +26,7 @@ private struct RouteSwitch: View {
             SystemPlayer(engine: engine) {
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
-                withTransaction(transaction) { model.player.stop() }
+                withTransaction(transaction) { model.stopPlayback() }
             }
             .presentationBackground(.clear)
         }
@@ -60,7 +61,7 @@ private struct CustomPlayer: View {
         .statusBarHidden(!controlsVisible)
         .onTapGesture { controlsVisible ? hide() : poke() }
         #else
-        .onExitCommand { controlsVisible ? hide() : model.player.stop() }
+        .onExitCommand { controlsVisible ? hide() : model.stopPlayback() }
         #endif
         .onAppear(perform: poke)
     }
@@ -154,7 +155,7 @@ private struct PlayerChrome: View {
         let item = model.player.plan?.item
         return HStack(alignment: .top) {
             #if os(iOS)
-            Button { model.player.stop() } label: { Image(systemName: "xmark").font(.title2.bold()).padding(8) }
+            Button { model.stopPlayback() } label: { Image(systemName: "xmark").font(.title2.bold()).padding(8) }
             #endif
             VStack(alignment: .leading) {
                 Text(item?.seriesName ?? item?.name ?? "").font(.headline)

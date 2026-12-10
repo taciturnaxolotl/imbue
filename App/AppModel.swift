@@ -70,8 +70,11 @@ final class AppModel {
     func play(_ item: Item, from start: TimeInterval? = nil) {
         guard let client else { return }
         playTask?.cancel()
+        // The player screen goes up on the tap; negotiating with the server happens behind its spinner.
+        isStartingPlayback = true
         playTask = Task {
             EngineLog.emit("[imbue] play requested: \(item.name)", category: .engine)
+            defer { if !Task.isCancelled { isStartingPlayback = false } }
             do {
                 let plan = try await client.playbackPlan(for: item, quality: settings.streamingQuality, startPosition: start)
                 try Task.checkCancellation()
@@ -84,9 +87,18 @@ final class AppModel {
         }
     }
 
+    private(set) var isStartingPlayback = false
+
+    /// Ends playback, including one still negotiating with the server.
+    func stopPlayback() {
+        playTask?.cancel()
+        isStartingPlayback = false
+        player.stop()
+    }
+
     var isPlayingBinding: Binding<Bool> {
-        Binding { [player] in player.plan != nil } set: { [player] presented in
-            if !presented { player.stop() }
+        Binding { [self] in isStartingPlayback || player.plan != nil } set: { [self] presented in
+            if !presented { stopPlayback() }
         }
     }
 
