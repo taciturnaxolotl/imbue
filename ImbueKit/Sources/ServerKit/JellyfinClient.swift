@@ -53,9 +53,8 @@ public struct JellyfinClient: Sendable {
 
     // MARK: sign in
 
-    public static func publicInfo(at server: URL, urlSession: URLSession = .shared) async throws -> ServerInfo {
-        let transport = Transport(server: server, device: DeviceIdentity(device: "", deviceID: "", version: ""), token: nil, urlSession: urlSession)
-        return try await transport.get("System/Info/Public")
+    public static func publicInfo(at server: URL, device: DeviceIdentity, urlSession: URLSession = .shared) async throws -> ServerInfo {
+        try await Transport(server: server, device: device, token: nil, urlSession: urlSession).get("System/Info/Public")
     }
 
     public static func login(server: URL, username: String, password: String, device: DeviceIdentity,
@@ -63,10 +62,11 @@ public struct JellyfinClient: Sendable {
         struct Credentials: Encodable { let username: String; let pw: String }
         struct Result: Decodable { let user: User; let accessToken: String }
 
-        let info = try await publicInfo(at: server, urlSession: urlSession)
         let transport = Transport(server: server, device: device, token: nil, urlSession: urlSession)
-        let result: Result = try await transport.post("Users/AuthenticateByName", body: Credentials(username: username, pw: password))
-        return Session(server: server, serverName: info.serverName, user: result.user, accessToken: result.accessToken, device: device)
+        async let info = publicInfo(at: server, device: device, urlSession: urlSession)
+        async let result: Result = transport.post("Users/AuthenticateByName", body: Credentials(username: username, pw: password))
+        let (serverName, signedIn) = try await (info.serverName, result)
+        return Session(server: server, serverName: serverName, user: signedIn.user, accessToken: signedIn.accessToken, device: device)
     }
 
     public func logout() async {
@@ -75,15 +75,19 @@ public struct JellyfinClient: Sendable {
 
     // MARK: browse
 
-    private var user: String { session.user.id }
-
-    public func views() async throws -> [Item] {
-        try await transport.get("UserViews", query: ["userId": user], as: Page<Item>.self).items
+    /// Every browse call is scoped to the user and asks for the same fields.
+    private func get<T: Decodable>(_ path: String, _ query: [String: String?] = [:], as: T.Type = T.self) async throws -> T {
+        try await transport.get(path, query: query.merging(["userId": session.user.id, "fields": Self.itemFields]) { $1 })
     }
 
+    private func list(_ path: String, _ query: [String: String?] = [:]) async throws -> [Item] {
+        try await get(path, query, as: Page<Item>.self).items
+    }
+
+    public func views() async throws -> [Item] { try await list("UserViews") }
+
     public func items(_ query: ItemQuery) async throws -> Page<Item> {
-        try await transport.get("Items", query: [
-            "userId": user,
+        try await get("Items", [
             "parentId": query.parentID,
             "includeItemTypes": query.types.isEmpty ? nil : query.types.map(\.rawValue).joined(separator: ","),
             "recursive": String(query.recursive),
@@ -93,7 +97,6 @@ public struct JellyfinClient: Sendable {
             "filters": query.favoritesOnly ? "IsFavorite" : nil,
             "startIndex": String(query.startIndex),
             "limit": String(query.limit),
-            "fields": Self.itemFields,
             "enableTotalRecordCount": "true",
         ])
     }
@@ -103,45 +106,38 @@ public struct JellyfinClient: Sendable {
     }
 
     public func resume(limit: Int = 20) async throws -> [Item] {
-        try await transport.get("UserItems/Resume", query: [
-            "userId": user, "limit": String(limit), "mediaTypes": "Video", "fields": Self.itemFields,
-        ], as: Page<Item>.self).items
+        try await list("UserItems/Resume", ["limit": String(limit), "mediaTypes": "Video"])
     }
 
     public func nextUp(limit: Int = 20) async throws -> [Item] {
-        try await transport.get("Shows/NextUp", query: [
-            "userId": user, "limit": String(limit), "fields": Self.itemFields,
-        ], as: Page<Item>.self).items
+        try await list("Shows/NextUp", ["limit": String(limit)])
     }
 
+    /// Unlike the other lists, `Items/Latest` answers with a bare array.
     public func latest(in parentID: String, limit: Int = 20) async throws -> [Item] {
-        try await transport.get("Items/Latest", query: [
-            "userId": user, "parentId": parentID, "limit": String(limit), "fields": Self.itemFields,
-        ])
+        try await get("Items/Latest", ["parentId": parentID, "limit": String(limit)])
     }
 
     public func item(_ id: Item.ID) async throws -> Item {
-        try await transport.get("Items/\(id)", query: ["userId": user])
+        try await get("Items/\(id)")
     }
 
     public func seasons(of seriesID: Item.ID) async throws -> [Item] {
-        try await transport.get("Shows/\(seriesID)/Seasons", query: ["userId": user, "fields": Self.itemFields], as: Page<Item>.self).items
+        try await list("Shows/\(seriesID)/Seasons")
     }
 
     public func episodes(of seriesID: Item.ID, season seasonID: Item.ID) async throws -> [Item] {
-        try await transport.get("Shows/\(seriesID)/Episodes", query: [
-            "userId": user, "seasonId": seasonID, "fields": Self.itemFields,
-        ], as: Page<Item>.self).items
+        try await list("Shows/\(seriesID)/Episodes", ["seasonId": seasonID])
     }
 
     // MARK: user data
 
     public func setPlayed(_ played: Bool, item id: Item.ID) async throws {
-        try await transport.send(played ? "POST" : "DELETE", "UserPlayedItems/\(id)", query: ["userId": user])
+        try await transport.send(played ? "POST" : "DELETE", "UserPlayedItems/\(id)", query: ["userId": session.user.id])
     }
 
     public func setFavorite(_ favorite: Bool, item id: Item.ID) async throws {
-        try await transport.send(favorite ? "POST" : "DELETE", "UserFavoriteItems/\(id)", query: ["userId": user])
+        try await transport.send(favorite ? "POST" : "DELETE", "UserFavoriteItems/\(id)", query: ["userId": session.user.id])
     }
 
     // MARK: images
@@ -151,9 +147,9 @@ public struct JellyfinClient: Sendable {
         let source: (id: String, tag: String)? = switch kind {
         case .backdrop:
             item.backdropImageTags?.first.map { (item.id, $0) }
-                ?? zip(item.parentBackdropItemId, item.parentBackdropImageTags?.first)
+                ?? zip(item.parentBackdropItemID, item.parentBackdropImageTags?.first)
         case .primary where item.type == .episode && item.imageTags?["Primary"] == nil:
-            zip(item.seriesId, item.seriesPrimaryImageTag)
+            zip(item.seriesID, item.seriesPrimaryImageTag)
         default:
             item.imageTags?[kind.rawValue].map { (item.id, $0) }
         }

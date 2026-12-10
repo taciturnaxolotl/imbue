@@ -19,13 +19,13 @@ public struct PlaybackPlan: Sendable {
     public let startPosition: TimeInterval?
     public let sidecarSubtitles: [SidecarSubtitle]
 
-    /// Jellyfin numbers external streams alongside embedded ones. The container only knows the
-    /// embedded ones, in order, so the container index is a stream's position among those.
+    /// The ffmpeg stream index for a Jellyfin stream index. Jellyfin numbers external subtitles in the
+    /// same sequence (first on current servers) and can leave gaps where a library hides embedded
+    /// subtitles, so only the externals numbered below a stream shift it.
     public func containerIndex(of jellyfinIndex: Int) -> Int? {
-        mediaSource.streams
-            .filter { $0.isExternal != true }
-            .sorted { $0.index < $1.index }
-            .firstIndex { $0.index == jellyfinIndex }
+        let streams = mediaSource.streams
+        guard let stream = streams.first(where: { $0.index == jellyfinIndex }), stream.isExternal != true else { return nil }
+        return jellyfinIndex - streams.count { $0.isExternal == true && $0.index < jellyfinIndex }
     }
 
     public var defaultAudioStream: MediaStream? {
@@ -41,9 +41,9 @@ public struct PlaybackPlan: Sendable {
 public struct PlaybackProgress: Encodable, Sendable {
     public enum Kind: Sendable { case start, progress, stop }
 
-    let itemId: String
-    let mediaSourceId: String
-    let playSessionId: String?
+    let itemID: String
+    let mediaSourceID: String
+    let playSessionID: String?
     let positionTicks: Int64
     let isPaused: Bool
     let audioStreamIndex: Int?
@@ -52,9 +52,9 @@ public struct PlaybackProgress: Encodable, Sendable {
     let playMethod = "DirectPlay"
 
     public init(plan: PlaybackPlan, position: TimeInterval, isPaused: Bool, audioStreamIndex: Int?, subtitleStreamIndex: Int?) {
-        itemId = plan.item.id
-        mediaSourceId = plan.mediaSource.id
-        playSessionId = plan.playSessionID
+        itemID = plan.item.id
+        mediaSourceID = plan.mediaSource.id
+        playSessionID = plan.playSessionID
         positionTicks = Ticks.ticks(max(0, position))
         self.isPaused = isPaused
         self.audioStreamIndex = audioStreamIndex
@@ -65,30 +65,29 @@ public struct PlaybackProgress: Encodable, Sendable {
 extension JellyfinClient {
     public func playbackPlan(for item: Item, mediaSourceID: String? = nil, startPosition: TimeInterval? = nil) async throws -> PlaybackPlan {
         struct Request: Encodable {
-            let userId: String
-            let mediaSourceId: String?
+            let userID: String
+            let mediaSourceID: String?
             let deviceProfile = DeviceProfile.directPlayAnything
             let maxStreamingBitrate = DeviceProfile.unlimited
             let enableDirectPlay = true
             let enableDirectStream = true
             let enableTranscoding = false
-            let autoOpenLiveStream = true
         }
         struct Response: Decodable {
             let mediaSources: [MediaSource]
-            let playSessionId: String?
+            let playSessionID: String?
             let errorCode: String?
         }
 
-        let response: Response = try await transport.post("Items/\(item.id)/PlaybackInfo", query: ["userId": session.user.id],
-                                                           body: Request(userId: session.user.id, mediaSourceId: mediaSourceID))
+        let response: Response = try await transport.post("Items/\(item.id)/PlaybackInfo",
+                                                           body: Request(userID: session.user.id, mediaSourceID: mediaSourceID))
         if let error = response.errorCode { throw JellyfinError.notDirectPlayable(reason: error) }
         guard let source = response.mediaSources.first(where: { $0.id == mediaSourceID }) ?? response.mediaSources.first else {
             throw JellyfinError.notDirectPlayable(reason: "no media sources")
         }
 
         let sidecars = source.streams(.subtitle).compactMap { stream -> SidecarSubtitle? in
-            guard stream.isExternal == true, let path = stream.deliveryUrl, let url = absoluteURL(path) else { return nil }
+            guard stream.isExternal == true, let url = stream.deliveryURL.flatMap(transport.resolve) else { return nil }
             return SidecarSubtitle(streamIndex: stream.index, url: url, name: stream.label, language: stream.language)
         }
 
@@ -96,10 +95,10 @@ extension JellyfinClient {
             item: item,
             mediaSource: source,
             streamURL: transport.url("Videos/\(item.id)/stream", [
-                "static": "true", "mediaSourceId": source.id, "playSessionId": response.playSessionId,
+                "static": "true", "mediaSourceId": source.id, "playSessionId": response.playSessionID,
             ]),
             headers: transport.headers,
-            playSessionID: response.playSessionId,
+            playSessionID: response.playSessionID,
             startPosition: startPosition ?? item.userData?.resumePosition,
             sidecarSubtitles: sidecars
         )
@@ -112,16 +111,6 @@ extension JellyfinClient {
         case .stop: "Sessions/Playing/Stopped"
         }
         try await transport.send("POST", path, body: progress)
-    }
-
-    /// Delivery urls are server-relative and may or may not repeat the server's base path.
-    func absoluteURL(_ path: String) -> URL? {
-        if let absolute = URL(string: path), absolute.scheme != nil { return absolute }
-        let base = session.server.path()
-        let relative = path.hasPrefix(base) && base != "/" ? String(path.dropFirst(base.count)) : path
-        var root = session.server.absoluteString
-        while root.hasSuffix("/") { root.removeLast() }
-        return URL(string: root + (relative.hasPrefix("/") ? relative : "/" + relative))
     }
 }
 

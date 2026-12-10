@@ -19,11 +19,27 @@ import Testing
 }
 
 @Suite struct TransportTests {
-    let device = DeviceIdentity(device: "Test \"Phone\"", deviceID: "abc", version: "1.0")
+    let device = DeviceIdentity(device: "Kieran\u{2019}s \"iPhone\" +1", deviceID: "abc", version: "1.0")
 
-    @Test func authorizationHeader() {
+    @Test func authorizationHeaderPercentEncodesValues() {
         #expect(device.authorization(token: "t0k") ==
-            #"MediaBrowser Client="imbue", Device="Test Phone", DeviceId="abc", Version="1.0", Token="t0k""#)
+            #"MediaBrowser Client="imbue", Device="Kieran%E2%80%99s%20%22iPhone%22%20%2B1", DeviceId="abc", Version="1.0", Token="t0k""#)
+    }
+
+    @Test(arguments: [
+        ("https://host/jf", "/Videos/1/ms/Subtitles/2/0/Stream.srt?ApiKey=secret", "https://host/jf/Videos/1/ms/Subtitles/2/0/Stream.srt"),
+        ("http://host:8096", "/Videos/1/Stream.srt?api_key=x&b=1", "http://host:8096/Videos/1/Stream.srt?b=1"),
+        ("http://host:8096", "https://cdn.example/sub.srt", "https://cdn.example/sub.srt"),
+    ])
+    func resolvesDeliveryURLWithoutToken(server: String, path: String, expected: String) {
+        let transport = Transport(server: URL(string: server)!, device: device, token: nil, urlSession: .shared)
+        #expect(transport.resolve(path)?.absoluteString == expected)
+    }
+
+    @Test(arguments: [("SeriesId", "seriesID"), ("DeliveryUrl", "deliveryURL"), ("Id", "id"), ("IsHD", "isHD"), ("ImageTags", "imageTags")])
+    func keyNamesRoundTrip(wire: String, swift: String) {
+        #expect(JSON.swiftName(wire) == swift)
+        #expect(JSON.wireName(swift) == wire)
     }
 
     @Test func urlKeepsBasePathAndDropsNilQuery() {
@@ -33,7 +49,7 @@ import Testing
     }
 
     @Test func encodesPascalCase() throws {
-        struct Body: Encodable { let itemId = "1"; let positionTicks: Int64 = 5 }
+        struct Body: Encodable { let itemID = "1"; let positionTicks: Int64 = 5 }
         let json = String(decoding: try JSON.encoder.encode(Body()), as: UTF8.self)
         #expect(json.contains(#""ItemId":"1""#))
         #expect(json.contains(#""PositionTicks":5"#))
@@ -47,7 +63,7 @@ import Testing
       "SeriesId": "show", "SeriesPrimaryImageTag": "stag", "RunTimeTicks": 26000000000,
       "PremiereDate": "2009-12-17T00:00:00.0000000Z",
       "UserData": { "PlaybackPositionTicks": 600000000, "Played": false, "IsFavorite": true },
-      "ImageTags": {}, "SomethingNew": [1, 2, 3],
+      "ImageTags": { "Thumb": "ttag" }, "SomethingNew": [1, 2, 3],
       "MediaSources": [{
         "Id": "ms1", "Container": "mkv", "DefaultAudioStreamIndex": 2, "DefaultSubtitleStreamIndex": 0,
         "MediaStreams": [
@@ -55,7 +71,8 @@ import Testing
           { "Index": 1, "Type": "Video", "Codec": "hevc", "VideoRangeType": "DOVIWithHDR10" },
           { "Index": 2, "Type": "Audio", "Codec": "eac3", "Language": "eng", "Channels": 6 },
           { "Index": 3, "Type": "Subtitle", "Codec": "PGSSUB", "Language": "eng" },
-          { "Index": 4, "Type": "Lyric" }
+          { "Index": 5, "Type": "Audio", "Codec": "truehd", "Language": "jpn" },
+          { "Index": 6, "Type": "Lyric" }
         ]
       }]
     }
@@ -78,7 +95,9 @@ import Testing
         #expect(plan.containerIndex(of: 1) == 0)
         #expect(plan.containerIndex(of: 2) == 1)
         #expect(plan.containerIndex(of: 3) == 2)
+        #expect(plan.containerIndex(of: 5) == 4, "a hidden embedded stream at 4 still occupies container index 3")
         #expect(plan.containerIndex(of: 0) == nil)
+        #expect(plan.containerIndex(of: 4) == nil)
         #expect(plan.defaultAudioStream?.codec == "eac3")
         #expect(plan.defaultSubtitleStream?.isExternal == true)
     }
@@ -87,15 +106,8 @@ import Testing
         let item = try JSON.decoder.decode(Item.self, from: Data(Self.episode.utf8))
         let url = client(server: "https://host/jf").imageURL(item, maxWidth: 300)
         #expect(url?.absoluteString == "https://host/jf/Items/show/Images/Primary?maxWidth=300&quality=90&tag=stag")
-    }
-
-    @Test(arguments: [
-        ("https://host/jf", "/jf/Videos/1/Stream.srt?a=b", "https://host/jf/Videos/1/Stream.srt?a=b"),
-        ("https://host/jf", "/Videos/1/Stream.srt", "https://host/jf/Videos/1/Stream.srt"),
-        ("http://host:8096", "/Videos/1/Stream.srt", "http://host:8096/Videos/1/Stream.srt"),
-    ])
-    func absoluteDeliveryURL(server: String, path: String, expected: String) {
-        #expect(client(server: server).absoluteURL(path)?.absoluteString == expected)
+        #expect(client(server: "https://host/jf").imageURL(item, kind: .thumb, maxWidth: 300)?.absoluteString
+            == "https://host/jf/Items/ep1/Images/Thumb?maxWidth=300&quality=90&tag=ttag")
     }
 
     func client(server: String) -> JellyfinClient {

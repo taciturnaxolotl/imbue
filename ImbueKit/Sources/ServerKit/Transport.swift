@@ -17,7 +17,11 @@ public struct DeviceIdentity: Codable, Sendable, Hashable {
     func authorization(token: String?) -> String {
         var fields = [("Client", client), ("Device", device), ("DeviceId", deviceID), ("Version", version)]
         if let token { fields.append(("Token", token)) }
-        return "MediaBrowser " + fields.map { "\($0)=\"\($1.replacingOccurrences(of: "\"", with: ""))\"" }.joined(separator: ", ")
+        // Jellyfin url-decodes every value, so anything beyond the unreserved set is percent-encoded.
+        let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        return "MediaBrowser " + fields.map { name, value in
+            "\(name)=\"\(value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")\""
+        }.joined(separator: ", ")
     }
 }
 
@@ -32,14 +36,16 @@ public struct Session: Codable, Sendable, Hashable {
 
 public enum JellyfinError: Error, Sendable, LocalizedError {
     case invalidServerAddress(String)
+    /// The credentials or token were refused; the session is no longer usable.
+    case unauthorized
     case http(status: Int, body: String)
     case notDirectPlayable(reason: String)
 
     public var errorDescription: String? {
         switch self {
         case .invalidServerAddress(let address): "\"\(address)\" isn't a server address."
-        case .http(401, _): "The server rejected the sign-in."
-        case .http(let status, let body): "The server answered \(status). \(body.prefix(200))"
+        case .unauthorized: "The server didn't accept these credentials."
+        case .http(let status, _): "The server answered with an error (\(status))."
         case .notDirectPlayable(let reason): "The server won't direct play this file (\(reason))."
         }
     }
@@ -61,6 +67,17 @@ struct Transport: Sendable {
         return components.url!
     }
 
+    /// A server-relative delivery url (subtitles) made absolute. Jellyfin appends the token as
+    /// `ApiKey`; it's dropped because the auth header already carries it.
+    func resolve(_ deliveryURL: String) -> URL? {
+        if let absolute = URL(string: deliveryURL), absolute.scheme != nil { return absolute }
+        guard let parsed = URLComponents(string: deliveryURL) else { return nil }
+        let query = (parsed.queryItems ?? [])
+            .filter { !["apikey", "api_key"].contains($0.name.lowercased()) }
+            .reduce(into: [String: String?]()) { $0[$1.name] = $1.value }
+        return url(parsed.path, query)
+    }
+
     @discardableResult
     func send(_ method: String, _ path: String, query: [String: String?] = [:], body: (any Encodable)? = nil) async throws -> Data {
         var request = URLRequest(url: url(path, query))
@@ -72,6 +89,7 @@ struct Transport: Sendable {
         }
         let (data, response) = try await urlSession.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw JellyfinError.unauthorized }
         guard (200..<300).contains(status) else {
             throw JellyfinError.http(status: status, body: String(decoding: data, as: UTF8.self))
         }
@@ -88,12 +106,12 @@ struct Transport: Sendable {
 }
 
 enum JSON {
-    /// Jellyfin keys are PascalCase; Swift properties are the same words in camelCase.
+    /// Jellyfin keys are PascalCase; Swift properties are the same words in camelCase, with
+    /// Swift's `ID` / `URL` initialisms (`SeriesId` <-> `seriesID`, `DeliveryUrl` <-> `deliveryURL`).
     static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .custom { path in
-            let key = path.last!.stringValue
-            return AnyKey(key.prefix(1).lowercased() + key.dropFirst())
+            AnyKey(swiftName(path.last!.stringValue))
         }
         decoder.dateDecodingStrategy = .custom { decoder in
             let string = try decoder.singleValueContainer().decode(String.self)
@@ -109,11 +127,28 @@ enum JSON {
     static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .custom { path in
-            let key = path.last!.stringValue
-            return AnyKey(key.prefix(1).uppercased() + key.dropFirst())
+            AnyKey(wireName(path.last!.stringValue))
         }
         return encoder
     }()
+
+    private static let initialisms = [(wire: "Id", swift: "ID"), (wire: "Url", swift: "URL")]
+
+    static func swiftName(_ key: String) -> String {
+        var name = key.prefix(1).lowercased() + key.dropFirst()
+        if let pair = initialisms.first(where: { name.count > $0.wire.count && name.hasSuffix($0.wire) }) {
+            name = name.dropLast(pair.wire.count) + pair.swift
+        }
+        return name
+    }
+
+    static func wireName(_ key: String) -> String {
+        var name = key.prefix(1).uppercased() + key.dropFirst()
+        if let pair = initialisms.first(where: { name.count > $0.swift.count && name.hasSuffix($0.swift) }) {
+            name = name.dropLast(pair.swift.count) + pair.wire
+        }
+        return name
+    }
 
     struct AnyKey: CodingKey {
         let stringValue: String

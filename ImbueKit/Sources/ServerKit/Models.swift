@@ -26,6 +26,15 @@ public struct UserData: Codable, Sendable, Hashable {
     public var played: Bool?
     public var isFavorite: Bool?
 
+    public init(playbackPositionTicks: Int64? = nil, playedPercentage: Double? = nil, unplayedItemCount: Int? = nil,
+                played: Bool? = nil, isFavorite: Bool? = nil) {
+        self.playbackPositionTicks = playbackPositionTicks
+        self.playedPercentage = playedPercentage
+        self.unplayedItemCount = unplayedItemCount
+        self.played = played
+        self.isFavorite = isFavorite
+    }
+
     public var resumePosition: TimeInterval? {
         guard let ticks = playbackPositionTicks, ticks > 0 else { return nil }
         return Ticks.seconds(ticks)
@@ -73,16 +82,16 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     public var collectionType: String?
     public var isFolder: Bool?
     public var childCount: Int?
-    public var seriesId: String?
+    public var seriesID: String?
     public var seriesName: String?
-    public var seasonId: String?
+    public var seasonID: String?
     public var seasonName: String?
     public var indexNumber: Int?
     public var parentIndexNumber: Int?
     public var primaryImageAspectRatio: Double?
     public var imageTags: [String: String]?
     public var backdropImageTags: [String]?
-    public var parentBackdropItemId: String?
+    public var parentBackdropItemID: String?
     public var parentBackdropImageTags: [String]?
     public var seriesPrimaryImageTag: String?
     public var userData: UserData?
@@ -149,7 +158,7 @@ public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
     public var isHearingImpaired: Bool?
     public var isExternal: Bool?
     public var deliveryMethod: String?
-    public var deliveryUrl: String?
+    public var deliveryURL: String?
     public var channels: Int?
     public var width: Int?
     public var height: Int?
