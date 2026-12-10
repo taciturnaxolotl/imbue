@@ -1,3 +1,4 @@
+import AetherEngine
 import Foundation
 import PlayerKit
 import ServerKit
@@ -62,6 +63,7 @@ final class AppModel {
         guard let client else { return }
         playTask?.cancel()
         playTask = Task {
+            EngineLog.emit("[imbue] play requested: \(item.name)", category: .engine)
             do {
                 let plan = try await client.playbackPlan(for: item, quality: settings.streamingQuality, startPosition: start)
                 try Task.checkCancellation()

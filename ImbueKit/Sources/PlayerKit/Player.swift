@@ -69,6 +69,7 @@ public final class Player {
         audioStream = plan.audioStream
         subtitleStream = plan.subtitleStream
 
+        EngineLog.emit("[imbue] loading \(plan.delivery) at \(plan.startPosition ?? 0)s", category: .engine)
         engine.setNowPlayingInfo(Self.nowPlayingInfo(for: plan.item))
         engine.setExternalMetadata(Self.metadata(for: plan.item))
         try await engine.load(
@@ -178,7 +179,12 @@ public final class Player {
         }
         options.initialSubtitleTrackID = subtitleStream.flatMap(engineTrackID)
         // A cold server transcode can take most of a minute to produce its first segment.
-        if case .transcode = plan.delivery { options.nativeRemoteHLSReadinessBudgetSeconds = 90 }
+        if case .transcode = plan.delivery {
+            // Straight to AVPlayer: the engine's carriage probe fetches the transcode's first segment, which
+            // makes Jellyfin start ffmpeg at the beginning only to restart it at the resume point.
+            options.nativeRemoteHLS = true
+            options.nativeRemoteHLSReadinessBudgetSeconds = 90
+        }
         #if os(tvOS)
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         options.matchContentEnabled = window?.avDisplayManager.isDisplayCriteriaMatchingEnabled ?? true
