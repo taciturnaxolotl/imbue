@@ -36,7 +36,7 @@ struct HeroCard: View {
         NavigationLink(value: item) {
             VStack(alignment: .leading, spacing: 10) {
                 Artwork(item: item, style: .wide, corner: Metrics.heroCorner, imageWidth: Metrics.heroImageWidth)
-                    .overlay { play }
+                    .overlay { PlayGlyph() }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.showTitle).font(.headline).foregroundStyle(.white)
                     Text(subtitle).font(.subheadline).foregroundStyle(Color.imbueSecondary)
@@ -47,17 +47,22 @@ struct HeroCard: View {
             .contentShape(.rect)
         }
         .cardButtonStyle()
+        #if !os(tvOS)
+        .overlay(alignment: .top) { playButton }
+        #endif
     }
 
-    /// Touch plays straight from the glyph; on tvOS focus selects the whole card, so the glyph only decorates.
-    @ViewBuilder private var play: some View {
-        #if os(tvOS)
-        PlayGlyph()
-        #else
-        Button { model.play(item) } label: { PlayGlyph() }
-            .buttonStyle(.plain)
-            .accessibilityLabel(item.userData?.resumePosition == nil ? "Play" : "Resume")
-        #endif
+    /// Touch plays straight from the glyph; a sibling of the link so VoiceOver reaches it and pressing it leaves the card be.
+    private var playButton: some View {
+        Color.clear
+            .aspectRatio(CardStyle.wide.aspect, contentMode: .fit)
+            .overlay {
+                Button { model.play(item) } label: {
+                    Color.clear.frame(width: Metrics.playGlyph, height: Metrics.playGlyph).contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.userData?.resumePosition == nil ? "Play" : "Resume")
+            }
     }
 
     private var subtitle: String {
@@ -66,7 +71,7 @@ struct HeroCard: View {
 }
 
 /// A white ring with a play triangle, Infuse style.
-struct PlayGlyph: View {
+private struct PlayGlyph: View {
     private let size = Metrics.playGlyph
 
     var body: some View {
@@ -80,6 +85,6 @@ struct PlayGlyph: View {
         }
         .frame(width: size, height: size)
         .shadow(color: .black.opacity(0.35), radius: 8)
-        .contentShape(.circle)
+        .accessibilityHidden(true)
     }
 }

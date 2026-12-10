@@ -1,4 +1,3 @@
-import ServerKit
 import SwiftUI
 
 /// The icon's dark-appearance palette: blue washes over a near-black.
@@ -35,17 +34,5 @@ extension View {
         #else
         self
         #endif
-    }
-}
-
-private struct ClientKey: EnvironmentKey {
-    static var defaultValue: JellyfinClient { preconditionFailure("Read \\.client outside the signed-in tabs") }
-}
-
-extension EnvironmentValues {
-    /// The signed-in client, set once by `RootTabs` so browse screens never handle a signed-out state.
-    var client: JellyfinClient {
-        get { self[ClientKey.self] }
-        set { self[ClientKey.self] = newValue }
     }
 }

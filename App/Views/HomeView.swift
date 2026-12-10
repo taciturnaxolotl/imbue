@@ -3,9 +3,7 @@ import SwiftUI
 
 struct HomeView: View {
     var body: some View {
-        Loader(isEmpty: \.isEmpty, emptyHint: "Add some movies or shows to your server.") {
-            try await $0.home()
-        } content: { rows in
+        Loader(refreshable: true) { try await $0.home() } content: { rows in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                     if !rows.resume.isEmpty { HeroCarousel(items: rows.resume) }
@@ -18,6 +16,7 @@ struct HomeView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 32)
             }
+            .overlay { if rows.isEmpty { NothingHere(hint: "Add some movies or shows to your server.") } }
         }
         .navigationTitle("Home")
         .imbueScreen()

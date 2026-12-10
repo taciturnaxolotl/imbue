@@ -42,4 +42,26 @@ import Testing
         burned.deliveryMethod = .encode
         #expect(plan.engineTrackID(for: burned) == nil)
     }
+
+    @Test func transcodeEmbeddedSubtitleHasNoRoute() {
+        let plan = Self.plan(.transcode(maxBitrate: 1))
+        var embedded = Self.source.streams[3]
+        #expect(plan.route(of: embedded) == nil)
+        embedded.deliveryMethod = .embed
+        #expect(plan.route(of: embedded) == nil)
+        #expect(plan.engineTrackID(for: embedded) == nil)
+        #expect(plan.route(of: Self.source.streams[0]) == .sidecar(ordinal: 0))
+    }
+
+    @Test func undeliveredSubtitleHasNoRoute() {
+        let plan = Self.plan(.directPlay)
+        for method in [MediaStream.Delivery.drop, .hls, .other] {
+            var stream = Self.source.streams[3]
+            stream.deliveryMethod = method
+            #expect(plan.route(of: stream) == nil)
+        }
+        var embedded = Self.source.streams[3]
+        embedded.deliveryMethod = .embed
+        #expect(plan.route(of: embedded) == .embedded(containerIndex: 2))
+    }
 }

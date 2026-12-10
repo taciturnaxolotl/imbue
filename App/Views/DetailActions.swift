@@ -62,28 +62,6 @@ struct DetailAction: Identifiable {
     var id: String { symbol }
     var buttonSymbol: String { isOn ? "\(symbol).fill" : symbol }
     var menuSymbol: String { isOn ? "\(symbol).slash" : symbol }
-
-    /// Only the actions that apply to this item, in the order they appear.
-    @MainActor static func all(for item: Binding<Item>, model: AppModel, openURL: OpenURLAction) -> [DetailAction] {
-        let value = item.wrappedValue
-        let played = value.userData?.played == true
-        let favorite = value.userData?.isFavorite == true
-        var actions = [
-            DetailAction(title: played ? "Mark as Unwatched" : "Mark as Watched", symbol: "eye", isOn: played) {
-                model.toggle(.played, on: item)
-            },
-            DetailAction(title: favorite ? "Remove from Favorites" : "Add to Favorites", symbol: "heart", isOn: favorite) {
-                model.toggle(.favorite, on: item)
-            },
-        ]
-        if value.type.isPlayable, value.userData?.resumePosition != nil {
-            actions.append(DetailAction(title: "Play from Beginning", symbol: "arrow.counterclockwise") { model.play(value, from: 0) })
-        }
-        if Metrics.opensLinks, let trailer = value.remoteTrailers?.lazy.compactMap({ $0.url.flatMap(URL.init(string:)) }).first {
-            actions.append(DetailAction(title: "Watch Trailer", symbol: "film") { openURL(trailer) })
-        }
-        return actions
-    }
 }
 
 /// Round icon buttons under the play button, then a link up to the series for episodes and seasons.

@@ -28,7 +28,9 @@ struct ShelfView: View {
     }
 
     private func grid(_ style: CardStyle, _ load: @escaping (JellyfinClient) async throws -> [Item]) -> some View {
-        Loader(isEmpty: \.isEmpty, load) { ItemGrid(items: $0, style: style) }
+        Loader(refreshable: true, load) { items in
+            ItemGrid(items: items, style: style).overlay { if items.isEmpty { NothingHere() } }
+        }
             .navigationTitle(shelf.title)
             .imbueScreen()
     }

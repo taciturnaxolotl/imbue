@@ -57,22 +57,7 @@ final class AppModel {
         libraryRevision += 1
     }
 
-    /// Flips a flag on screen at once, then on the server, rolling back if the server refuses.
-    func toggle(_ flag: UserFlag, on item: Binding<Item>) {
-        let id = item.wrappedValue.id
-        let on = item.wrappedValue.userData?[keyPath: flag.field] != true
-        item.wrappedValue.userData = item.wrappedValue.userData ?? UserData()
-        item.wrappedValue.userData?[keyPath: flag.field] = on
-        Task {
-            do {
-                try await set(flag, on, for: id)
-            } catch {
-                item.wrappedValue.userData?[keyPath: flag.field] = !on
-            }
-        }
-    }
-
-    /// Starts an item, replacing whatever plays. `from` overrides the server's resume point; pass 0 to start over.
+    /// Starts an item, replacing whatever plays. `from` overrides the item's resume point; pass 0 to start over.
     func play(_ item: Item, from start: TimeInterval? = nil) {
         guard let client else { return }
         player.play(item, from: start, client: client, settings: settings)

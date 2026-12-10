@@ -45,7 +45,7 @@ struct DetailHeader: View {
 
     /// Phones head movies and shows with the poster like Infuse, episodes with their still; a TV uses the backdrop.
     private var art: (kinds: [ImageKind], aspect: CGFloat) {
-        guard Metrics.headerPrefersPoster else { return ([.backdrop, .primary], 16 / 9) }
+        guard Platform.headerPrefersPoster else { return ([.backdrop, .primary], 16 / 9) }
         if item.type == .episode { return (item.wideImageKinds, 16 / 9) }
         return item.hasImage(.primary) ? ([.primary], 2 / 3) : ([.backdrop], 16 / 9)
     }

@@ -26,7 +26,6 @@ private struct DetailContent: View {
     }
 
     var body: some View {
-        let actions = DetailAction.all(for: $item, model: model, openURL: openURL)
         ScrollView {
             VStack(spacing: 0) {
                 DetailHeader(item: item, stretch: overscroll)
@@ -82,6 +81,40 @@ private struct DetailContent: View {
     private struct ScrollState: Equatable {
         var overscroll: CGFloat
         var bar: Double
+    }
+
+    /// Only the actions that apply to this item, in the order they appear.
+    private var actions: [DetailAction] {
+        let played = item.userData?.played == true
+        let favorite = item.userData?.isFavorite == true
+        var actions = [
+            DetailAction(title: played ? "Mark as Unwatched" : "Mark as Watched", symbol: "eye", isOn: played) { toggle(.played) },
+            DetailAction(title: favorite ? "Remove from Favorites" : "Add to Favorites", symbol: "heart", isOn: favorite) {
+                toggle(.favorite)
+            },
+        ]
+        if item.type.isPlayable, item.userData?.resumePosition != nil {
+            actions.append(DetailAction(title: "Play from Beginning", symbol: "arrow.counterclockwise") { model.play(item, from: 0) })
+        }
+        if Platform.opensLinks, let trailer = item.remoteTrailers?.lazy.compactMap({ $0.url.flatMap(URL.init(string:)) }).first {
+            actions.append(DetailAction(title: "Watch Trailer", symbol: "film") { openURL(trailer) })
+        }
+        return actions
+    }
+
+    /// Flips a flag on screen at once, then on the server, rolling back if the server refuses.
+    private func toggle(_ flag: UserFlag) {
+        let id = item.id
+        let on = item.userData?[keyPath: flag.field] != true
+        item.userData = item.userData ?? UserData()
+        item.userData?[keyPath: flag.field] = on
+        Task {
+            do {
+                try await model.set(flag, on, for: id)
+            } catch {
+                item.userData?[keyPath: flag.field] = !on
+            }
+        }
     }
 
     /// "Captain Marvel (2019)", or the episode's own name.

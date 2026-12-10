@@ -104,9 +104,6 @@ private struct PlayerChrome: View {
     var body: some View {
         ZStack {
             if busy { ProgressView().controlSize(.large).tint(.white) }
-            if case .error(let message) = engine.playbackPhase {
-                ContentUnavailableView("Playback failed", systemImage: "exclamationmark.triangle", description: Text(message))
-            }
             if visible {
                 VStack {
                     topBar
@@ -138,7 +135,7 @@ private struct PlayerChrome: View {
     }
 
     private var topBar: some View {
-        let item = model.player.plan?.item
+        let item = model.player.item
         return HStack(alignment: .top) {
             #if os(iOS)
             Button { model.stopPlayback() } label: { Image(systemName: "xmark").font(.title2.bold()).padding(8) }
@@ -194,9 +191,9 @@ private struct Timeline: View {
             ProgressView(value: min(position, duration), total: duration)
             #endif
             HStack {
-                Text(formatTime(position))
+                Text(formatClock(position, padsHours: false))
                 Spacer()
-                Text("-" + formatTime(max(0, duration - position)))
+                Text("-" + formatClock(duration - position, padsHours: false))
             }
             .font(.caption.monospacedDigit())
         }
@@ -266,11 +263,4 @@ private struct Diagnostics: View {
             .padding(.top, 60).padding(.leading)
             .allowsHitTesting(false)
     }
-}
-
-private func formatTime(_ seconds: TimeInterval) -> String {
-    guard seconds.isFinite, seconds >= 0 else { return "--:--" }
-    let total = Int(seconds)
-    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
-    return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
 }

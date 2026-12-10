@@ -35,9 +35,14 @@ struct LibraryView: View {
                 CardGrid {
                     ForEach(items) { ItemCard(item: $0, width: nil) }
                 }
-                if let error {
-                    LoadFailure(error: error) { self.error = nil }
-                } else if hasMore {
+                if let error, !items.isEmpty {
+                    VStack(spacing: 8) {
+                        Text("Couldn't load more: \(error.localizedDescription)")
+                            .font(.footnote).foregroundStyle(Color.imbueSecondary).multilineTextAlignment(.center)
+                        Button("Try again") { self.error = nil }
+                    }
+                    .padding()
+                } else if error == nil, hasMore {
                     // Lazily created as the grid runs out, which pulls the next page.
                     ProgressView()
                         .padding()
@@ -46,7 +51,11 @@ struct LibraryView: View {
             }
         }
         .overlay {
-            if total == 0 { NothingHere() }
+            if let error, items.isEmpty {
+                LoadFailure(error: error) { self.error = nil }
+            } else if total == 0 {
+                NothingHere()
+            }
         }
         .navigationTitle(parent.name)
         .toolbar {
@@ -66,6 +75,7 @@ struct LibraryView: View {
             total = nil
             error = nil
         }
+        .refreshable { await refreshLoaded() }
         .task(id: model.libraryRevision) { await refreshLoaded() }
         .imbueScreen()
     }
@@ -94,7 +104,13 @@ struct LibraryView: View {
 
     /// Refetches what's already on screen in one request so watch state updates without losing the scroll position.
     private func refreshLoaded() async {
-        guard !items.isEmpty, loadedSort == sort else { return }
+        // Nothing loaded yet: clear any failure or empty result so the pager starts over.
+        guard !items.isEmpty else {
+            error = nil
+            total = nil
+            return
+        }
+        guard loadedSort == sort else { return }
         let sort = sort
         let count = items.count
         guard let page = try? await client.items(query(start: 0, limit: count)),

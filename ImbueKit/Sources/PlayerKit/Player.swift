@@ -11,16 +11,22 @@ import UIKit
 @MainActor
 @Observable
 public final class Player {
-    public enum Phase {
+    /// The server and settings one play was asked with, kept for its renegotiations.
+    private struct Context {
+        let client: JellyfinClient
+        let settings: PlayerSettings
+    }
+
+    private enum Phase {
         case idle
         /// Asking the server for a plan, behind the player's spinner.
-        case negotiating(Item)
+        case negotiating(Item, Context)
         /// The plan is in the engine, loading or loaded.
-        case playing(PlaybackPlan)
+        case playing(PlaybackPlan, Context)
     }
 
     public let engine: AetherEngine
-    public private(set) var phase = Phase.idle
+    private var phase = Phase.idle
     public private(set) var audioStream: MediaStream?
     public private(set) var subtitleStream: MediaStream?
     /// Why the last playback ended early, until dismissed.
@@ -28,20 +34,27 @@ public final class Player {
     /// Called once the server has the last report of a session that ended, so watch state can be refetched.
     @ObservationIgnored public var onSessionEnded: (@MainActor () -> Void)?
 
-    @ObservationIgnored private var client: JellyfinClient?
-    @ObservationIgnored private var settings = PlayerSettings()
     /// The one load in flight: a first play, a renegotiation or a foreground restore. Each replaces the last.
     @ObservationIgnored private var load: Task<Void, Never>?
     @ObservationIgnored private var reporter: PlaybackReporter?
+    /// The last ended session's reports, which the next session's wait behind.
+    @ObservationIgnored private var lastReports: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
 
     public var plan: PlaybackPlan? {
-        if case .playing(let plan) = phase { plan } else { nil }
+        if case .playing(let plan, _) = phase { plan } else { nil }
     }
 
-    public var isActive: Bool {
-        if case .idle = phase { false } else { true }
+    /// What is playing or about to, from the moment it is asked for.
+    public var item: Item? {
+        switch phase {
+        case .idle: nil
+        case .negotiating(let item, _): item
+        case .playing(let plan, _): plan.item
+        }
     }
+
+    public var isActive: Bool { item != nil }
 
     public init() throws {
         engine = try AetherEngine()
@@ -52,12 +65,16 @@ public final class Player {
         engine.maximumSubtitleAdvanceSeconds = 0
 
         // `$state` publishes in willSet, so the new state is passed along rather than re-read, and anything
-        // that drives the engine waits until the assignment is done.
+        // that drives the engine waits until the assignment is done. An end only counts for the plan in the engine.
         engine.$state.removeDuplicates().sink { [weak self] state in
             switch state {
             case .playing, .paused: self?.reportProgress(isPaused: state == .paused)
-            case .ended: Task { @MainActor [weak self] in self?.stop() }
-            case .error(let message): Task { @MainActor [weak self] in self?.fail(message) }
+            case .ended, .error:
+                let load = self?.load
+                Task { @MainActor [weak self] in
+                    guard let self, plan != nil, self.load == load else { return }
+                    if case .error(let message) = state { fail(message) } else { stop() }
+                }
             default: break
             }
         }.store(in: &subscriptions)
@@ -87,16 +104,17 @@ public final class Player {
         }.store(in: &subscriptions)
     }
 
-    /// Negotiates a fresh plan (so resume points and streams are current) and starts it, replacing whatever played.
-    /// `start` overrides the server's resume point; 0 starts over.
-    public func play(_ item: Item, from start: TimeInterval? = nil, client: JellyfinClient, settings: PlayerSettings) {
+    /// Ends whatever played, then negotiates a plan for the item and starts it. Playback resumes from the
+    /// item's own resume point (PlaybackInfo carries none) unless `position` overrides it; 0 starts over.
+    public func play(_ item: Item, from position: TimeInterval? = nil, client: JellyfinClient, settings: PlayerSettings) {
         EngineLog.emit("[imbue] play requested: \(item.name)", category: .engine)
-        self.client = client
-        self.settings = settings
+        stop()
         error = nil
-        phase = .negotiating(item)
+        let context = Context(client: client, settings: settings)
+        phase = .negotiating(item, context)
         run {
-            try await client.playbackPlan(PlaybackRequest(item: item, startPosition: start), quality: settings.streamingQuality)
+            let request = PlaybackRequest(item: item, startPosition: position)
+            try await self.start(client.playbackPlan(request, quality: settings.streamingQuality), context)
         }
     }
 
@@ -131,12 +149,7 @@ public final class Player {
     public func stop() {
         load?.cancel()
         load = nil
-        if let drain = endReporting() {
-            Task { [weak self] in
-                await drain.value
-                self?.onSessionEnded?()
-            }
-        }
+        endReporting()
         phase = .idle
         engine.stop()
     }
@@ -147,30 +160,26 @@ public final class Player {
 
     /// Asks the server for a new transcode with these tracks, picking up where playback is now.
     private func renegotiate(audio: MediaStream?, subtitle: MediaStream?) {
-        guard let plan, let client else { return }
+        guard case .playing(let plan, let context) = phase else { return }
         let position = engine.clock.currentTime
+        let subtitle: SubtitleChoice = subtitle.map { .stream($0.index) } ?? .off
         run {
-            try await client.renegotiate(plan, at: position, audio: audio?.index, subtitle: subtitle.map { .stream($0.index) } ?? .off)
+            try await self.start(context.client.renegotiate(plan, at: position, audio: audio?.index, subtitle: subtitle), context)
         }
     }
 
     private func restoreAfterBackground() {
         guard plan != nil, engine.needsForegroundVideoRestore else { return }
-        run { [engine] in
-            _ = try await engine.reloadAtCurrentPosition { $0.autoplay = false }
-            return nil
-        }
+        run { try await self.engine.reloadAtCurrentPosition { $0.autoplay = false } }
     }
 
-    /// Runs `work` as the one load, replacing any in flight, then starts the plan it returns, if any.
+    /// Runs `work` as the one load, replacing any in flight.
     /// A failure ends playback; a cancellation means something newer took over.
-    private func run(_ work: @escaping @MainActor () async throws -> PlaybackPlan?) {
+    private func run(_ work: @escaping @MainActor () async throws -> Void) {
         load?.cancel()
         load = Task {
             do {
-                guard let plan = try await work() else { return }
-                try Task.checkCancellation()
-                try await start(plan)
+                try await work()
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
                 fail(error.localizedDescription)
@@ -178,27 +187,27 @@ public final class Player {
         }
     }
 
-    private func start(_ plan: PlaybackPlan) async throws {
-        guard let client else { return }
+    private func start(_ plan: PlaybackPlan, _ context: Context) async throws {
+        try Task.checkCancellation()
         let sameItem = self.plan?.item.id == plan.item.id
         endReporting()
-        phase = .playing(plan)
+        phase = .playing(plan, context)
         audioStream = plan.audioStream
         subtitleStream = plan.subtitleStream
         // A renegotiation keeps the item, and with it the Now Playing identity already staged.
-        if !sameItem { stageNowPlaying(plan.item, client: client) }
+        if !sameItem { stageNowPlaying(plan.item, client: context.client) }
 
         EngineLog.emit("[imbue] loading \(plan.delivery) at \(plan.startPosition ?? 0)s", category: .engine)
         try await engine.load(
             url: plan.streamURL,
             startPosition: plan.startPosition,
-            options: options(for: plan),
+            options: options(for: plan, settings: context.settings),
             audioSourceStreamIndex: plan.audioStream.flatMap(plan.engineTrackID).map(Int32.init)
         )
         try Task.checkCancellation()
         // Each load starts with the renditions deselected; AVKit draws whichever subtitle the engine has on.
         engine.setNativeSubtitleRendering(true)
-        reporter = PlaybackReporter(client: client, plan: plan) { [weak self] in self?.state() }
+        reporter = PlaybackReporter(client: context.client, plan: plan, after: lastReports, start: state()) { [weak self] in self?.state() }
     }
 
     /// The one way playback ends early: stops everything and keeps the reason for the viewer.
@@ -219,11 +228,16 @@ public final class Player {
         }
     }
 
-    /// Ends the reported session, if one is running; the task finishes once the server has its last report.
-    @discardableResult
-    private func endReporting() -> Task<Void, Never>? {
-        defer { reporter = nil }
-        return reporter?.stop(state())
+    /// Ends the reported session, if one is running, and calls `onSessionEnded` once the server has its last report.
+    private func endReporting() {
+        guard let reporter else { return }
+        self.reporter = nil
+        let drain = reporter.stop(state())
+        lastReports = drain
+        Task { [weak self] in
+            await drain.value
+            self?.onSessionEnded?()
+        }
     }
 
     private func reportProgress(isPaused: Bool? = nil) {
@@ -235,7 +249,7 @@ public final class Player {
                                audio: audioStream, subtitle: subtitleStream)
     }
 
-    private func options(for plan: PlaybackPlan) -> LoadOptions {
+    private func options(for plan: PlaybackPlan, settings: PlayerSettings) -> LoadOptions {
         var options = LoadOptions()
         options.httpHeaders = plan.headers
         options.audioBridgeMode = settings.losslessAudio ? .lossless : .surroundCompat

@@ -1,33 +1,29 @@
 import ServerKit
 import SwiftUI
 
-/// Loads with the signed-in client, then refetches in place on pull to refresh and, when `followsLibrary`,
-/// whenever watch state changes, keeping the old value on screen meanwhile.
+/// Loads with the signed-in client, then refetches in place whenever watch state changes, and on pull to
+/// refresh when `refreshable`, keeping the old value on screen meanwhile.
 struct Loader<Value: Sendable, Content: View>: View {
     @Environment(\.client) private var client
     @Environment(AppModel.self) private var model
-    private let followsLibrary: Bool
-    private let isEmpty: ((Value) -> Bool)?
-    private let emptyHint: String?
+    private let refreshable: Bool
     private let load: (JellyfinClient) async throws -> Value
     private let content: (Value) -> Content
     @State private var result: Result<Value, any Error>?
     @State private var attempt = 0
+    @State private var refreshError: (any Error)?
 
-    init(followsLibrary: Bool = true, isEmpty: ((Value) -> Bool)? = nil, emptyHint: String? = nil,
-         _ load: @escaping (JellyfinClient) async throws -> Value, @ViewBuilder content: @escaping (Value) -> Content) {
-        self.followsLibrary = followsLibrary
-        self.isEmpty = isEmpty
-        self.emptyHint = emptyHint
+    init(refreshable: Bool = false, _ load: @escaping (JellyfinClient) async throws -> Value,
+         @ViewBuilder content: @escaping (Value) -> Content) {
+        self.refreshable = refreshable
         self.load = load
         self.content = content
     }
 
     var body: some View {
-        Group {
+        let loaded = Group {
             switch result {
-            case .success(let value):
-                content(value).overlay { if isEmpty?(value) == true { NothingHere(hint: emptyHint) } }
+            case .success(let value): content(value)
             case .failure(let error):
                 LoadFailure(error: error) {
                     result = nil
@@ -36,19 +32,30 @@ struct Loader<Value: Sendable, Content: View>: View {
             case nil: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .refreshable { await fetch() }
-        .task(id: [followsLibrary ? model.libraryRevision : 0, attempt]) { await fetch() }
+        // A failed background refetch keeps showing what was already there.
+        .task(id: [model.libraryRevision, attempt]) { try? await fetch() }
+
+        if refreshable {
+            loaded
+                .refreshable {
+                    do { try await fetch() } catch { refreshError = error }
+                }
+                .alert("Couldn't refresh", isPresented: Binding { refreshError != nil } set: { if !$0 { refreshError = nil } },
+                       presenting: refreshError) { _ in } message: { Text($0.localizedDescription) }
+        } else {
+            loaded
+        }
     }
 
-    private func fetch() async {
+    /// Shows the new value; a failure replaces the screen only when nothing loaded yet, and throws otherwise.
+    private func fetch() async throws {
         do {
             let value = try await load(client)
             guard !Task.isCancelled else { return }
             result = .success(value)
         } catch {
-            // A failed background refresh keeps showing what was already there.
             guard !Task.isCancelled else { return }
-            if case .success = result { return }
+            if case .success = result { throw error }
             result = .failure(error)
         }
     }

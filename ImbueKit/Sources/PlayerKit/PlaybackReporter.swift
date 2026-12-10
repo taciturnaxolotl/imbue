@@ -2,7 +2,8 @@ import Foundation
 import ServerKit
 
 /// One reported Jellyfin playback session: `start` goes out first, `stop` last, and everything in
-/// between is sent in order by a single drain task, so the server never sees a report out of sequence.
+/// between is sent in order by a single drain task, after the previous session's, so the server never
+/// sees a report out of sequence.
 @MainActor
 final class PlaybackReporter {
     /// Where playback stands at one report.
@@ -18,16 +19,17 @@ final class PlaybackReporter {
     private let drain: Task<Void, Never>
     private var heartbeat: Task<Void, Never>?
 
-    /// Reports `start` now and `read()` every `interval` until stopped.
-    init(client: JellyfinClient, plan: PlaybackPlan, every interval: Duration = .seconds(10),
-         read: @escaping @MainActor () -> State?) {
+    /// Reports `start` once `previous` has drained, then `read()` every `interval` until stopped or nil.
+    init(client: JellyfinClient, plan: PlaybackPlan, after previous: Task<Void, Never>?, start: State,
+         every interval: Duration = .seconds(10), read: @escaping @MainActor () -> State?) {
         let (stream, continuation) = AsyncStream<(PlaybackProgress.Kind, PlaybackProgress)>.makeStream()
         self.plan = plan
         send = continuation
         drain = Task {
+            await previous?.value
             for await (kind, progress) in stream { try? await client.report(kind, progress) }
         }
-        if let start = read() { continuation.yield((.start, report(start))) }
+        continuation.yield((.start, report(start)))
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)

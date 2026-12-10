@@ -1,19 +1,15 @@
 import ServerKit
 import SwiftUI
 
-#if os(tvOS)
-/// A TV detail page has no navigation bar to dress.
 extension View {
-    func detailBarStyle() -> some View { self }
-
-    func detailChrome(title: String, barOpacity: Double, actions: [DetailAction], webURL: URL?) -> some View { self }
-}
-#else
-extension View {
-    /// A bare inline bar, so the header art runs up under it.
+    /// A bare inline bar, so the header art runs up under it; a TV has no bar to dress.
     func detailBarStyle() -> some View {
+        #if os(tvOS)
+        self
+        #else
         navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
+        #endif
     }
 
     /// The bar's material and compact title fading in as the header scrolls away, and the actions menu.
@@ -30,6 +26,9 @@ private struct DetailChrome: ViewModifier {
     let webURL: URL?
 
     func body(content: Content) -> some View {
+        #if os(tvOS)
+        content.hidingSystemScrollEdge()
+        #else
         content
             .hidingSystemScrollEdge()
             .overlay(alignment: .top) {
@@ -60,17 +59,17 @@ private struct DetailChrome: ViewModifier {
                     }
                 }
             }
+        #endif
     }
 }
 
 private extension View {
-    /// The art supplies its own top shading, so iOS 26's automatic blur under the bar would only muddy it.
+    /// The art supplies its own top shading, so the system's automatic blur under the bar would only muddy it.
     @ViewBuilder func hidingSystemScrollEdge() -> some View {
-        if #available(iOS 26, *) {
+        if #available(iOS 26, tvOS 26, *) {
             scrollEdgeEffectHidden(true, for: .top)
         } else {
             self
         }
     }
 }
-#endif

@@ -4,11 +4,13 @@ import SwiftUI
 
 @main
 struct ImbueApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
 
     init() {
+        // Before the model, so the log catches the engine starting.
         EngineLogFile.install()
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)
+        _model = State(initialValue: AppModel())
     }
 
     var body: some Scene {

@@ -115,10 +115,14 @@ public struct PlaybackPlan: Sendable {
         return jellyfinIndex - streams.count { $0.isExternal == true && $0.index < jellyfinIndex }
     }
 
+    /// Nil for a subtitle the player never gets: dropped, external without a url, or embedded in a transcoded file.
     public func route(of subtitle: MediaStream) -> SubtitleRoute? {
         if let ordinal = sidecarSubtitles.firstIndex(where: { $0.streamIndex == subtitle.index }) { return .sidecar(ordinal: ordinal) }
-        if subtitle.deliveryMethod == .encode { return .burnedIn }
-        return containerIndex(of: subtitle.index).map { .embedded(containerIndex: $0) }
+        switch subtitle.deliveryMethod {
+        case .encode: return .burnedIn
+        case .embed, nil: return delivery == .directPlay ? containerIndex(of: subtitle.index).map { .embedded(containerIndex: $0) } : nil
+        case .external, .hls, .drop, .other: return nil
+        }
     }
 
     /// A transcode url with subtitles forced off. PlaybackInfo ignores -1 and falls back to the default

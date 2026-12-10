@@ -139,12 +139,6 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
 
     public var runtime: TimeInterval? { runTimeTicks.map(Ticks.seconds) }
 
-    /// "S1:E4" for episodes, nil otherwise.
-    public var episodeLabel: String? {
-        guard type == .episode, let episode = indexNumber else { return nil }
-        return parentIndexNumber.map { "S\($0):E\(episode)" } ?? "E\(episode)"
-    }
-
     /// How far through an unfinished item the viewer is, 0...1; nil when unstarted or played.
     public var playedFraction: Double? {
         guard userData?.played != true else { return nil }

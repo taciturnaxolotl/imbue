@@ -30,12 +30,8 @@ enum Metrics {
     static let actionSpacing: CGFloat = 40
     static let roundButton: CGFloat = 80
     static let headerFraction: CGFloat = 0.62
-    /// Phones head movies and shows with the portrait poster; a TV is always landscape.
-    static let headerPrefersPoster = false
     static let titleLogo = CGSize(width: 560, height: 200)
     static let episodeThumbWidth: CGFloat = 400
-    /// No browser to hand a trailer or web link to.
-    static let opensLinks = false
     #else
     static let formWidth: CGFloat = 540
     static let screenPadding: CGFloat = 16
@@ -58,9 +54,21 @@ enum Metrics {
     static let actionSpacing: CGFloat = 22
     static let roundButton: CGFloat = 52
     static let headerFraction: CGFloat = 0.6
-    static let headerPrefersPoster = true
     static let titleLogo = CGSize(width: 280, height: 110)
     static let episodeThumbWidth: CGFloat = 150
+    #endif
+}
+
+/// What the platform can do, as opposed to how big things are.
+enum Platform {
+    #if os(tvOS)
+    /// No browser to hand a trailer or web link to.
+    static let opensLinks = false
+    /// A TV is always landscape, so headers use backdrops.
+    static let headerPrefersPoster = false
+    #else
     static let opensLinks = true
+    /// Phones head movies and shows with the portrait poster.
+    static let headerPrefersPoster = true
     #endif
 }

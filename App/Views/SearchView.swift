@@ -7,8 +7,7 @@ struct SearchView: View {
     @State private var query = ""
 
     var body: some View {
-        // The whole library is fetched once a session; pull to refresh picks up anything added since.
-        Loader(followsLibrary: false) { Catalog(index: try await $0.searchIndex()) } content: { catalog in
+        Loader(refreshable: true) { Catalog(index: try await $0.searchIndex()) } content: { catalog in
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 Suggestions(catalog: catalog) { query = $0 }
             } else {
@@ -51,7 +50,15 @@ private struct SearchResults: View {
             .overlay {
                 if let results, results.query == query, results.items.isEmpty { ContentUnavailableView.search(text: query) }
             }
-            .task(id: query) { results = (query, index.search(query)) }
+            .task(id: query) {
+                // Waits out a burst of keystrokes, then matches off the main actor.
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                let index = index, query = query
+                let items = await Task.detached { index.search(query) }.value
+                guard !Task.isCancelled else { return }
+                results = (query, items)
+            }
     }
 }
 

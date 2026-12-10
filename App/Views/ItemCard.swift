@@ -14,13 +14,14 @@ enum CardStyle {
 /// A server image that keeps its frame while loading; tries each kind in turn until one exists.
 struct ItemImage: View {
     @Environment(\.client) private var client
+    @Environment(\.displayScale) private var scale
     let item: Item
     let kinds: [ImageKind]
-    /// The width it is drawn at, in points; the request asks for enough pixels for a 2x screen.
+    /// The width it is drawn at, in points; the request asks for that many pixels on this screen.
     let width: CGFloat
 
     var body: some View {
-        let url = client.imageURL(item, preferring: kinds, maxWidth: Int(width * 2))
+        let url = client.imageURL(item, preferring: kinds, maxWidth: Int(width * scale))
         AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
             if let image = phase.image {
                 image.resizable().scaledToFill()
@@ -125,8 +126,7 @@ struct ItemCard: View {
 
     private var subtitle: String? {
         switch style {
-        case .poster where item.type == .episode: [item.seriesName, item.episodeLabel].compactMap { $0 }.joined(separator: " · ")
-        case .poster: item.yearText
+        case .poster: item.byline
         case .wide: item.episodeTitle ?? item.yearText
         }
     }

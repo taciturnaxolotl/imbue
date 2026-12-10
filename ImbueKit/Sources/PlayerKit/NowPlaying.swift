@@ -18,7 +18,7 @@ enum NowPlaying {
         }
         return [
             entry(.commonIdentifierTitle, item.name as NSString),
-            entry(.iTunesMetadataTrackSubTitle, subtitle(item) as NSString?),
+            entry(.iTunesMetadataTrackSubTitle, item.byline as NSString?),
             entry(.commonIdentifierDescription, item.overview as NSString?),
             entry(.quickTimeMetadataGenre, item.genres?.first as NSString?),
             entry(.iTunesMetadataContentRating, item.officialRating as NSString?),
@@ -28,13 +28,7 @@ enum NowPlaying {
     }
 
     static func info(for item: Item) -> [String: Any] {
-        subtitle(item).map { [MPMediaItemPropertyArtist: $0] } ?? [:]
-    }
-
-    /// Episodes lead with their own name, under the show and episode number, as Apple's TV app does.
-    static func subtitle(_ item: Item) -> String? {
-        guard let series = item.seriesName else { return item.productionYear.map(String.init) }
-        return [series, item.episodeLabel].compactMap { $0 }.joined(separator: " · ")
+        item.byline.map { [MPMediaItemPropertyArtist: $0] } ?? [:]
     }
 
     static func artwork(for item: Item, from client: JellyfinClient) async -> Data? {
