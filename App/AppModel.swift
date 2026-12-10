@@ -17,6 +17,9 @@ final class AppModel {
     var settings = PlayerSettings.load() {
         didSet { settings.save() }
     }
+    var homeLayout = HomeLayout.load() {
+        didSet { homeLayout.save() }
+    }
 
     init() {
         do {
@@ -55,6 +58,11 @@ final class AppModel {
     func set(_ flag: UserFlag, _ on: Bool, for id: Item.ID) async throws {
         guard let client else { return }
         try await client.set(flag, on, item: id)
+        libraryRevision += 1
+    }
+
+    /// Refetches every browse screen, for changes made somewhere else.
+    func refresh() {
         libraryRevision += 1
     }
 

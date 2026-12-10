@@ -1,0 +1,55 @@
+import ServerKit
+import SwiftUI
+
+/// Shows, hides and reorders the rows on Home.
+struct HomeEditor: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let libraries: [Item]
+
+    var body: some View {
+        @Bindable var model = model
+        let ids = libraries.map(\.id)
+        List {
+            Section {
+                ForEach(model.homeLayout.rows(libraries: ids), id: \.self) { row in
+                    Toggle(title(row), isOn: Binding {
+                        !model.homeLayout.hidden.contains(row)
+                    } set: { shown in
+                        if shown { model.homeLayout.hidden.remove(row) } else { model.homeLayout.hidden.insert(row) }
+                    })
+                }
+                .onMove { from, to in
+                    var rows = model.homeLayout.rows(libraries: ids)
+                    rows.move(fromOffsets: from, toOffset: to)
+                    model.homeLayout.order = rows
+                }
+            } footer: {
+                #if os(iOS)
+                Text("Drag to reorder.")
+                #endif
+            }
+            Section {
+                Button("Reset to Default") { model.homeLayout = HomeLayout() }
+                    .disabled(model.homeLayout == HomeLayout())
+            }
+        }
+        #if os(iOS)
+        .environment(\.editMode, .constant(.active))
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+        #endif
+        .navigationTitle("Home Screen")
+        .imbueScreen()
+    }
+
+    private func title(_ row: HomeLayout.Row) -> String {
+        switch row {
+        case .continueWatching: "Continue Watching"
+        case .nextUp: "Next Up"
+        case .favorites: "Favorites"
+        case .latest(let id): "Latest \(libraries.first { $0.id == id }?.name ?? "")"
+        }
+    }
+}

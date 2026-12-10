@@ -14,7 +14,11 @@ struct SearchView: View {
                 SearchResults(catalog: catalog, query: query)
             }
         }
+        #if os(iOS)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Titles, plots, genres, years")
+        #else
         .searchable(text: $query, prompt: "Titles, plots, genres, years")
+        #endif
         .navigationTitle("Search")
         .imbueScreen()
         .itemDestinations()

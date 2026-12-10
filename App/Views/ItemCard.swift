@@ -143,7 +143,7 @@ struct SectionHeader: View {
             Spacer(minLength: 12)
             if let destination {
                 NavigationLink(value: destination) {
-                    Text("See All").font(.body.weight(.medium)).foregroundStyle(Color.imbueAccent)
+                    Text("See All").font(.subheadline.weight(.medium)).foregroundStyle(Color.imbueAccent)
                 }
                 .buttonStyle(.plain)
             }

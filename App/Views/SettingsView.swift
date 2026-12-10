@@ -56,6 +56,11 @@ struct SettingsView: View {
             Section {
                 Toggle("Show playback diagnostics", isOn: $model.settings.showsDiagnostics)
             }
+            Section {
+                NavigationLink("Home Screen") {
+                    Loader { try await $0.home().latest.map(\.library) } content: { HomeEditor(libraries: $0) }
+                }
+            }
             Section("About") {
                 NavigationLink("Acknowledgements") { Acknowledgements() }
             }
