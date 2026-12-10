@@ -20,10 +20,14 @@ private struct RouteSwitch: View {
         if engine.videoRoute == .software {
             CustomPlayer()
         } else {
-            ZStack {
-                Color.black.ignoresSafeArea()
-                SystemPlayer(engine: engine) { model.player.stop() }
+            // Clear underneath, so swiping AVKit's screen away reveals home rather than an empty cover,
+            // which then goes without an animation of its own.
+            SystemPlayer(engine: engine) {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { model.player.stop() }
             }
+            .presentationBackground(.clear)
         }
     }
 }
