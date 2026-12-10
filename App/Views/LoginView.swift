@@ -64,6 +64,8 @@ struct LoginView: View {
                 .listRowBackground(Color.imbueAccent.opacity(server.isEmpty || username.isEmpty ? 0.4 : 1))
             }
             .onSubmit { Task { await signIn() } }
+            .frame(maxWidth: Metrics.formWidth)
+            .frame(maxWidth: .infinity)
             .imbueScreen()
         }
     }

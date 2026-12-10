@@ -3,6 +3,7 @@ import CoreGraphics
 /// Every per-platform size the browse UI uses, so tvOS and iOS differ in one place.
 enum Metrics {
     #if os(tvOS)
+    static let formWidth: CGFloat = 900
     static let screenPadding: CGFloat = 80
     static let posterWidth: CGFloat = 230
     static let wideWidth: CGFloat = 420
@@ -26,6 +27,7 @@ enum Metrics {
     static let titleLogo = CGSize(width: 560, height: 200)
     static let episodeThumbWidth: CGFloat = 400
     #else
+    static let formWidth: CGFloat = 540
     static let screenPadding: CGFloat = 16
     static let posterWidth: CGFloat = 104
     static let wideWidth: CGFloat = 250
