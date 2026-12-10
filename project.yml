@@ -1,0 +1,47 @@
+name: Imbue
+options:
+  bundleIdPrefix: sh.dunkirk
+  deploymentTarget:
+    iOS: "18.0"
+    tvOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: M67B42LX8D
+    CODE_SIGN_STYLE: Automatic
+packages:
+  ImbueKit:
+    path: ImbueKit
+targets:
+  Imbue:
+    type: application
+    supportedDestinations: [iOS, tvOS]
+    sources: [App]
+    dependencies:
+      - package: ImbueKit
+        product: ServerKit
+      - package: ImbueKit
+        product: PlayerKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sh.dunkirk.imbue
+        PRODUCT_NAME: imbue
+        TARGETED_DEVICE_FAMILY: "1,2,3"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_PREVIEWS: YES
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: imbue
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSLocalNetworkUsageDescription: imbue connects to media servers on your local network.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true

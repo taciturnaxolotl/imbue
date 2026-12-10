@@ -1,0 +1,110 @@
+import Foundation
+import PlayerKit
+import ServerKit
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+@MainActor
+@Observable
+final class AppModel {
+    private(set) var client: JellyfinClient?
+    private(set) var playbackError: String?
+    /// Bumped when playback ends so browse screens refetch watch state.
+    var libraryRevision = 0
+    let player: Player
+    var settings = PlayerSettings.load() {
+        didSet { settings.save() }
+    }
+
+    init() {
+        do {
+            player = try Player()
+        } catch {
+            fatalError("AetherEngine failed to start: \(error)")
+        }
+        client = Keychain.session.map { JellyfinClient(session: $0) }
+    }
+
+    func signIn(server: String, username: String, password: String) async throws {
+        let session = try await JellyfinClient.login(server: try URL.jellyfinServer(server), username: username,
+                                                     password: password, device: Self.device)
+        Keychain.session = session
+        client = JellyfinClient(session: session)
+    }
+
+    func signOut() {
+        player.stop()
+        let old = client
+        Task { await old?.logout() }
+        Keychain.session = nil
+        client = nil
+    }
+
+    /// Fetches a fresh plan (so resume points and streams are current) and starts playback.
+    /// `from` overrides the server's resume point; pass 0 to start over.
+    func play(_ item: Item, from start: TimeInterval? = nil) {
+        guard let client else { return }
+        Task {
+            do {
+                let plan = try await client.playbackPlan(for: item, startPosition: start)
+                try await player.play(plan, reportingTo: client, settings: settings)
+            } catch is CancellationError {
+            } catch {
+                player.stop()
+                playbackError = error.localizedDescription
+            }
+        }
+    }
+
+    var isPlayingBinding: Binding<Bool> {
+        Binding { [player] in player.plan != nil } set: { [player] presented in
+            if !presented { player.stop() }
+        }
+    }
+
+    var playbackErrorBinding: Binding<Bool> {
+        Binding { self.playbackError != nil } set: { if !$0 { self.playbackError = nil } }
+    }
+
+    static let device: DeviceIdentity = {
+        let key = "deviceID"
+        let id = UserDefaults.standard.string(forKey: key) ?? UUID().uuidString
+        UserDefaults.standard.set(id, forKey: key)
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        #if canImport(UIKit)
+        let name = UIDevice.current.name
+        #else
+        let name = Host.current().localizedName ?? "Mac"
+        #endif
+        return DeviceIdentity(device: name, deviceID: id, version: version)
+    }()
+}
+
+/// The signed-in session lives in the keychain because it carries the access token.
+enum Keychain {
+    private static var query: [String: Any] { [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "sh.dunkirk.imbue",
+        kSecAttrAccount as String: "session",
+    ] }
+
+    static var session: Session? {
+        get {
+            var result: AnyObject?
+            var lookup = query
+            lookup[kSecReturnData as String] = true
+            guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+            return try? JSONDecoder().decode(Session.self, from: data)
+        }
+        set {
+            SecItemDelete(query as CFDictionary)
+            guard let newValue, let data = try? JSONEncoder().encode(newValue) else { return }
+            var item = query
+            item[kSecValueData as String] = data
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            SecItemAdd(item as CFDictionary, nil)
+        }
+    }
+}
