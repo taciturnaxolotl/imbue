@@ -9,6 +9,7 @@ struct HomeView: View {
         var nextUp: [Item]
         var latest: [(library: Item, items: [Item])]
         var favorites: [Item]
+        var libraries: [Item]
     }
 
     var body: some View {
@@ -19,6 +20,7 @@ struct HomeView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 32) {
                         if !rows.resume.isEmpty { HeroCarousel(items: rows.resume) }
+                        LibraryShelf(libraries: rows.libraries)
                         ItemShelf(title: "Next Up", items: rows.nextUp, style: .wide, destination: .nextUp)
                         ForEach(rows.latest, id: \.library.id) { row in
                             ItemShelf(title: "Latest \(row.library.name)", items: row.items, destination: .library(row.library))
@@ -45,7 +47,8 @@ struct HomeView: View {
         async let resume = client.resume()
         async let nextUp = client.nextUp()
         async let favorites = client.favorites(limit: 24)
-        let libraries = try await client.views().filter { ["movies", "tvshows", "homevideos", nil].contains($0.collectionType) }
+        let views = try await client.views()
+        let libraries = views.filter { ["movies", "tvshows", "homevideos", nil].contains($0.collectionType) }
         let latest = try await withThrowingTaskGroup(of: (Int, Item, [Item]).self) { group in
             for (index, library) in libraries.enumerated() {
                 group.addTask { (index, library, try await client.latest(in: library.id)) }
@@ -54,6 +57,6 @@ struct HomeView: View {
             for try await row in group { rows.append(row) }
             return rows.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
         }
-        return Rows(resume: try await resume, nextUp: try await nextUp, latest: latest, favorites: try await favorites)
+        return Rows(resume: try await resume, nextUp: try await nextUp, latest: latest, favorites: try await favorites, libraries: views)
     }
 }

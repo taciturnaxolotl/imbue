@@ -22,46 +22,41 @@ struct ItemGrid: View {
 }
 
 /// Every library on the server as a wide tile.
-struct LibrariesView: View {
-    @Environment(AppModel.self) private var model
+/// The server's libraries as a row on Home, with Favorites first.
+struct LibraryShelf: View {
+    let libraries: [Item]
 
     var body: some View {
-        if let client = model.client {
-            Loader(refreshKey: model.libraryRevision) { try await client.views() } content: { libraries in
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        NavigationLink(value: Shelf.favorites) {
-                            LibraryTile(title: "Favorites") { SymbolArt(systemImage: "heart.fill") }
-                        }
-                        .cardButtonStyle()
-                        ForEach(libraries) { library in
-                            NavigationLink(value: library) {
-                                LibraryTile(title: library.name) {
-                                    if library.imageTags?["Primary"] != nil {
-                                        ItemImage(item: library, width: 600)
-                                    } else {
-                                        SymbolArt(systemImage: symbol(for: library))
-                                    }
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Libraries", destination: nil)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    NavigationLink(value: Shelf.favorites) {
+                        LibraryTile(title: "Favorites") { SymbolArt(systemImage: "heart.fill") }
+                    }
+                    .cardButtonStyle()
+                    ForEach(libraries) { library in
+                        NavigationLink(value: library) {
+                            LibraryTile(title: library.name) {
+                                if library.imageTags?["Primary"] != nil {
+                                    ItemImage(item: library, width: 600)
+                                } else {
+                                    SymbolArt(systemImage: Self.symbol(for: library))
                                 }
                             }
-                            .cardButtonStyle()
                         }
+                        .cardButtonStyle()
                     }
-                    .padding(.horizontal, Metrics.screenPadding)
-                    .padding(.vertical, 12)
                 }
+                .scrollTargetLayout()
             }
-            .navigationTitle("Libraries")
-            .imbueScreen()
-            .itemDestinations()
+            .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollClipDisabled()
         }
     }
 
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: Metrics.libraryGridMinimum), spacing: Metrics.gridSpacing)]
-    }
-
-    private func symbol(for library: Item) -> String {
+    private static func symbol(for library: Item) -> String {
         switch library.collectionType {
         case "movies": "film"
         case "tvshows": "tv"
@@ -95,7 +90,7 @@ private struct LibraryTile<Art: View>: View {
         let shape = RoundedRectangle(cornerRadius: Metrics.cardCorner, style: .continuous)
         VStack(alignment: .leading, spacing: 6) {
             Color.clear
-                .aspectRatio(16 / 9, contentMode: .fit)
+                .frame(width: Metrics.wideWidth, height: Metrics.wideWidth * 9 / 16)
                 .overlay { art() }
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5) }
