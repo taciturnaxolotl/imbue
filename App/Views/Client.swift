@@ -1,14 +1,13 @@
 import ServerKit
 import SwiftUI
 
-private struct ClientKey: EnvironmentKey {
-    static var defaultValue: JellyfinClient { preconditionFailure("Read \\.client outside the signed-in tabs") }
-}
-
 extension EnvironmentValues {
-    /// The signed-in client, set once by `RootTabs` so browse screens never handle a signed-out state.
+    /// Set once by the root while signed in. Written through this optional because SwiftUI reads a key before writing it.
+    @Entry var signedInClient: JellyfinClient?
+
+    /// The signed-in client, so browse screens never handle a signed-out state.
     var client: JellyfinClient {
-        get { self[ClientKey.self] }
-        set { self[ClientKey.self] = newValue }
+        guard let signedInClient else { preconditionFailure("Read \\.client outside the signed-in tabs") }
+        return signedInClient
     }
 }

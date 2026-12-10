@@ -17,7 +17,7 @@ struct ImbueApp: App {
         WindowGroup {
             Group {
                 if let client = model.client {
-                    RootTabs().environment(\.client, client)
+                    RootTabs().environment(\.signedInClient, client)
                 } else {
                     LoginView()
                 }
