@@ -43,6 +43,19 @@ final class AppModel {
         client = nil
     }
 
+    /// Marks an item watched or unwatched on the server, then refreshes browse screens.
+    func setPlayed(_ played: Bool, for id: Item.ID) async throws {
+        guard let client else { return }
+        try await client.setPlayed(played, item: id)
+        libraryRevision += 1
+    }
+
+    func setFavorite(_ favorite: Bool, for id: Item.ID) async throws {
+        guard let client else { return }
+        try await client.setFavorite(favorite, item: id)
+        libraryRevision += 1
+    }
+
     /// Fetches a fresh plan (so resume points and streams are current) and starts playback.
     /// `from` overrides the server's resume point; pass 0 to start over. A newer request cancels an older one.
     func play(_ item: Item, from start: TimeInterval? = nil) {

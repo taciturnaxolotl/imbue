@@ -9,7 +9,7 @@ struct DetailHeader: View {
 
     var body: some View {
         Color.clear
-            .containerRelativeFrame(.vertical) { height, _ in height * fraction }
+            .containerRelativeFrame(.vertical) { height, _ in height * Metrics.headerFraction }
             .frame(maxWidth: .infinity)
             .overlay {
                 ItemImage(item: item, kinds: artKinds, width: 1600)
@@ -35,17 +35,9 @@ struct DetailHeader: View {
                             .multilineTextAlignment(.center)
                     }
                 }
-                .padding(.horizontal, screenPadding + 16)
+                .padding(.horizontal, Metrics.screenPadding + 16)
                 .padding(.bottom, 4)
             }
-    }
-
-    private var fraction: CGFloat {
-        #if os(tvOS)
-        0.62
-        #else
-        0.56
-        #endif
     }
 
     private var artKinds: [ImageKind] {
@@ -59,11 +51,7 @@ struct TitleLogo: View {
     @Environment(AppModel.self) private var model
     let item: Item
 
-    #if os(tvOS)
-    private let size = CGSize(width: 560, height: 200)
-    #else
-    private let size = CGSize(width: 280, height: 110)
-    #endif
+    private let size = Metrics.titleLogo
 
     var body: some View {
         let url = model.client?.imageURL(item, kind: .logo, maxWidth: Int(size.width * 2))

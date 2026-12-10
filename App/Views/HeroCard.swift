@@ -11,17 +11,14 @@ struct HeroCarousel: View {
                 ForEach(items) { item in
                     HeroCard(item: item)
                         .containerRelativeFrame(.horizontal) { width, _ in
-                            #if os(tvOS)
-                            (width - screenPadding * 2 - 48) / 2
-                            #else
-                            width - screenPadding * 2 - (items.count > 1 ? 24 : 0)
-                            #endif
+                            let gap = Metrics.heroColumns > 1 || items.count > 1 ? Metrics.heroSpacing : 0
+                            return (width - Metrics.screenPadding * 2 - gap) / CGFloat(Metrics.heroColumns)
                         }
                 }
             }
             .scrollTargetLayout()
         }
-        .contentMargins(.horizontal, screenPadding, for: .scrollContent)
+        .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
         .scrollTargetBehavior(.viewAligned)
         .scrollClipDisabled()
     }
@@ -31,11 +28,7 @@ struct HeroCard: View {
     @Environment(AppModel.self) private var model
     let item: Item
 
-    #if os(tvOS)
-    private let corner: CGFloat = 28
-    #else
-    private let corner: CGFloat = 24
-    #endif
+    private let corner = Metrics.heroCorner
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -100,11 +93,7 @@ struct HeroCard: View {
 
 /// A white ring with a play triangle, Infuse style.
 struct PlayGlyph: View {
-    #if os(tvOS)
-    private let size: CGFloat = 96
-    #else
-    private let size: CGFloat = 64
-    #endif
+    private let size = Metrics.playGlyph
 
     var body: some View {
         ZStack {

@@ -21,7 +21,7 @@ struct SeasonsAndEpisodes: View {
                                 }
                             }
                         }
-                        .contentMargins(.horizontal, screenPadding, for: .scrollContent)
+                        .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
                         .scrollClipDisabled()
                     } else if let only = seasons.first {
                         SectionHeader(title: only.name)
@@ -69,7 +69,7 @@ struct EpisodeList: View {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     ForEach(episodes) { EpisodeRow(episode: $0) }
                 }
-                .padding(.horizontal, screenPadding)
+                .padding(.horizontal, Metrics.screenPadding)
             }
             .frame(minHeight: 120)
         }
@@ -79,17 +79,11 @@ struct EpisodeList: View {
 private struct EpisodeRow: View {
     let episode: Item
 
-    #if os(tvOS)
-    private let thumbWidth: CGFloat = 400
-    #else
-    private let thumbWidth: CGFloat = 150
-    #endif
-
     var body: some View {
         NavigationLink(value: episode) {
             HStack(alignment: .top, spacing: 14) {
-                Artwork(item: episode, style: .wide, corner: CardStyle.corner - 4)
-                    .frame(width: thumbWidth)
+                Artwork(item: episode, style: .wide, corner: Metrics.cardCorner - 4)
+                    .frame(width: Metrics.episodeThumbWidth)
                 VStack(alignment: .leading, spacing: 3) {
                     Text([episode.indexNumber.map { "\($0)." }, episode.name].compactMap { $0 }.joined(separator: " "))
                         .font(.subheadline.weight(.semibold))

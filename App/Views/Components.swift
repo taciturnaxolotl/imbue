@@ -7,12 +7,6 @@ extension Color {
     static let imbueFill = Color(white: 0.16)
 }
 
-#if os(tvOS)
-let screenPadding: CGFloat = 80
-#else
-let screenPadding: CGFloat = 16
-#endif
-
 extension View {
     /// The black, orange-tinted look every browse screen shares.
     func imbueScreen() -> some View {
@@ -138,7 +132,7 @@ struct SectionHeader: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, screenPadding)
+        .padding(.horizontal, Metrics.screenPadding)
     }
 }
 

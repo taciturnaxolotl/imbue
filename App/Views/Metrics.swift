@@ -1,0 +1,52 @@
+import CoreGraphics
+
+/// Every per-platform size the browse UI uses, so tvOS and iOS differ in one place.
+enum Metrics {
+    #if os(tvOS)
+    static let screenPadding: CGFloat = 80
+    static let posterWidth: CGFloat = 230
+    static let wideWidth: CGFloat = 420
+    static let cardCorner: CGFloat = 20
+    static let gridSpacing: CGFloat = 48
+    static let posterGridMinimum: CGFloat = posterWidth
+    static let wideGridMinimum: CGFloat = wideWidth
+    static let libraryGridMinimum: CGFloat = 480
+    static let unwatchedCorner: CGFloat = 30
+    static let progressHeight: CGFloat = 8
+    static let progressInset: CGFloat = 14
+    static let heroCorner: CGFloat = 28
+    static let heroSpacing: CGFloat = 48
+    static let heroColumns = 2
+    static let playGlyph: CGFloat = 96
+    static let playButtonHeight: CGFloat = 76
+    static let playButtonMaxWidth: CGFloat = 640
+    static let actionSpacing: CGFloat = 40
+    static let roundButton: CGFloat = 80
+    static let headerFraction: CGFloat = 0.62
+    static let titleLogo = CGSize(width: 560, height: 200)
+    static let episodeThumbWidth: CGFloat = 400
+    #else
+    static let screenPadding: CGFloat = 16
+    static let posterWidth: CGFloat = 104
+    static let wideWidth: CGFloat = 250
+    static let cardCorner: CGFloat = 14
+    static let gridSpacing: CGFloat = 12
+    static let posterGridMinimum: CGFloat = 100
+    static let wideGridMinimum: CGFloat = 160
+    static let libraryGridMinimum: CGFloat = 160
+    static let unwatchedCorner: CGFloat = 18
+    static let progressHeight: CGFloat = 4
+    static let progressInset: CGFloat = 8
+    static let heroCorner: CGFloat = 24
+    static let heroSpacing: CGFloat = 24
+    static let heroColumns = 1
+    static let playGlyph: CGFloat = 64
+    static let playButtonHeight: CGFloat = 52
+    static let playButtonMaxWidth: CGFloat = .infinity
+    static let actionSpacing: CGFloat = 22
+    static let roundButton: CGFloat = 52
+    static let headerFraction: CGFloat = 0.56
+    static let titleLogo = CGSize(width: 280, height: 110)
+    static let episodeThumbWidth: CGFloat = 150
+    #endif
+}

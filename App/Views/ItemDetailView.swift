@@ -65,7 +65,7 @@ private struct DetailContent: View {
                     if let overview = item.overview, !overview.isEmpty { ExpandableText(text: overview) }
                     RatingsRow(item: item)
                 }
-                .padding(.horizontal, screenPadding + 8)
+                .padding(.horizontal, Metrics.screenPadding + 8)
                 .padding(.top, 4)
                 .frame(maxWidth: 900)
 
@@ -118,10 +118,10 @@ private struct DetailContent: View {
             let played = item.userData?.played == true
             let favorite = item.userData?.isFavorite == true
             Button(played ? "Mark as Unwatched" : "Mark as Watched", systemImage: played ? "eye.slash" : "eye") {
-                UserDataToggle.toggle(.played, on: $item, client: model.client)
+                UserDataToggle.toggle(.played, on: $item, model: model)
             }
             Button(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "heart.slash" : "heart") {
-                UserDataToggle.toggle(.favorite, on: $item, client: model.client)
+                UserDataToggle.toggle(.favorite, on: $item, model: model)
             }
             if item.type.isPlayable, item.userData?.resumePosition != nil {
                 Button("Play from Beginning", systemImage: "arrow.counterclockwise") { model.play(item, from: 0) }

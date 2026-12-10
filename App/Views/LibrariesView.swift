@@ -1,52 +1,6 @@
 import ServerKit
 import SwiftUI
 
-/// What a "See All" opens.
-enum Shelf: Hashable {
-    case library(Item)
-    case favorites
-    case resume
-    case nextUp
-
-    var title: String {
-        switch self {
-        case .library(let library): library.name
-        case .favorites: "Favorites"
-        case .resume: "Continue Watching"
-        case .nextUp: "Next Up"
-        }
-    }
-}
-
-struct ShelfView: View {
-    @Environment(AppModel.self) private var model
-    let shelf: Shelf
-
-    var body: some View {
-        switch shelf {
-        case .library(let library): LibraryView(parent: library)
-        case .favorites: grid(.poster) { try await $0.favorites(limit: 300) }
-        case .resume: grid(.wide) { try await $0.resume(limit: 100) }
-        case .nextUp: grid(.wide) { try await $0.nextUp(limit: 100) }
-        }
-    }
-
-    private func grid(_ style: CardStyle, _ load: @escaping (JellyfinClient) async throws -> [Item]) -> some View {
-        Group {
-            if let client = model.client {
-                Loader(refreshKey: model.libraryRevision) { try await load(client) } content: { items in
-                    ItemGrid(items: items, style: style)
-                        .overlay {
-                            if items.isEmpty { ContentUnavailableView("Nothing here", systemImage: "tray") }
-                        }
-                }
-            }
-        }
-        .navigationTitle(shelf.title)
-        .imbueScreen()
-    }
-}
-
 struct ItemGrid: View {
     let items: [Item]
     var style: CardStyle = .poster
@@ -61,7 +15,7 @@ struct ItemGrid: View {
                     }
                 }
             }
-            .padding(.horizontal, screenPadding)
+            .padding(.horizontal, Metrics.screenPadding)
             .padding(.vertical, 12)
         }
     }
@@ -93,7 +47,7 @@ struct LibrariesView: View {
                             .cardButtonStyle()
                         }
                     }
-                    .padding(.horizontal, screenPadding)
+                    .padding(.horizontal, Metrics.screenPadding)
                     .padding(.vertical, 12)
                 }
             }
@@ -104,11 +58,7 @@ struct LibrariesView: View {
     }
 
     private var columns: [GridItem] {
-        #if os(tvOS)
-        [GridItem(.adaptive(minimum: 480), spacing: 48)]
-        #else
-        [GridItem(.adaptive(minimum: 160), spacing: 12)]
-        #endif
+        [GridItem(.adaptive(minimum: Metrics.libraryGridMinimum), spacing: Metrics.gridSpacing)]
     }
 
     private func symbol(for library: Item) -> String {
@@ -142,7 +92,7 @@ private struct LibraryTile<Art: View>: View {
     @ViewBuilder let art: () -> Art
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: CardStyle.corner, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Metrics.cardCorner, style: .continuous)
         VStack(alignment: .leading, spacing: 6) {
             Color.clear
                 .aspectRatio(16 / 9, contentMode: .fit)

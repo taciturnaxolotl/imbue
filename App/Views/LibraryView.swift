@@ -36,7 +36,7 @@ struct LibraryView: View {
                         PosterCard(item: item, width: nil)
                     }
                 }
-                .padding(.horizontal, screenPadding)
+                .padding(.horizontal, Metrics.screenPadding)
                 .padding(.vertical, 12)
                 if let error {
                     VStack(spacing: 8) {

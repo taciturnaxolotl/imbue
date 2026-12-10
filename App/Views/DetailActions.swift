@@ -28,19 +28,13 @@ struct PlayButton: View {
     let item: Item
     let label: String
 
-    #if os(tvOS)
-    private let height: CGFloat = 76
-    #else
-    private let height: CGFloat = 52
-    #endif
-
     var body: some View {
         Button { model.play(item) } label: {
             Label(label, systemImage: "play.fill")
                 .font(.headline)
                 .foregroundStyle(.black)
                 .frame(maxWidth: .infinity)
-                .frame(height: height)
+                .frame(height: Metrics.playButtonHeight)
                 .background {
                     GeometryReader { geometry in
                         ZStack(alignment: .leading) {
@@ -53,9 +47,7 @@ struct PlayButton: View {
                 .contentShape(.capsule)
         }
         .buttonStyle(PressableButtonStyle())
-        #if os(tvOS)
-        .frame(maxWidth: 640)
-        #endif
+        .frame(maxWidth: Metrics.playButtonMaxWidth)
     }
 }
 
@@ -63,8 +55,8 @@ enum UserDataToggle {
     case played, favorite
 
     /// Flips the flag optimistically and rolls back if the server refuses.
-    @MainActor static func toggle(_ flag: UserDataToggle, on item: Binding<Item>, client: JellyfinClient?) {
-        guard let client else { return }
+    @MainActor static func toggle(_ flag: UserDataToggle, on item: Binding<Item>, model: AppModel) {
+        guard model.client != nil else { return }
         let id = item.wrappedValue.id
         let field: WritableKeyPath<UserData, Bool?> = flag == .played ? \.played : \.isFavorite
         let current = item.wrappedValue.userData?[keyPath: field] == true
@@ -74,8 +66,8 @@ enum UserDataToggle {
         Task {
             do {
                 switch flag {
-                case .played: try await client.setPlayed(!current, item: id)
-                case .favorite: try await client.setFavorite(!current, item: id)
+                case .played: try await model.setPlayed(!current, for: id)
+                case .favorite: try await model.setFavorite(!current, for: id)
                 }
             } catch {
                 item.wrappedValue.userData?[keyPath: field] = current
@@ -94,14 +86,14 @@ struct ActionRow: View {
     var body: some View {
         let played = item.userData?.played == true
         let favorite = item.userData?.isFavorite == true
-        HStack(spacing: spacing) {
+        HStack(spacing: Metrics.actionSpacing) {
             RoundButton(systemImage: played ? "eye.fill" : "eye", active: played,
                         label: played ? "Mark as Unwatched" : "Mark as Watched") {
-                UserDataToggle.toggle(.played, on: $item, client: model.client)
+                UserDataToggle.toggle(.played, on: $item, model: model)
             }
             RoundButton(systemImage: favorite ? "heart.fill" : "heart", active: favorite,
                         label: favorite ? "Remove from Favorites" : "Add to Favorites") {
-                UserDataToggle.toggle(.favorite, on: $item, client: model.client)
+                UserDataToggle.toggle(.favorite, on: $item, model: model)
             }
             if item.type.isPlayable, item.userData?.resumePosition != nil {
                 RoundButton(systemImage: "arrow.counterclockwise", label: "Play from Beginning") {
@@ -120,14 +112,6 @@ struct ActionRow: View {
             }
         }
     }
-
-    private var spacing: CGFloat {
-        #if os(tvOS)
-        40
-        #else
-        22
-        #endif
-    }
 }
 
 struct RoundButton: View {
@@ -136,11 +120,7 @@ struct RoundButton: View {
     let label: String
     let action: () -> Void
 
-    #if os(tvOS)
-    static let diameter: CGFloat = 80
-    #else
-    static let diameter: CGFloat = 52
-    #endif
+    static let diameter = Metrics.roundButton
 
     var body: some View {
         Button(action: action) { Self.face(systemImage: systemImage, active: active) }
@@ -246,7 +226,7 @@ struct MediaInfo: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, screenPadding)
+        .padding(.horizontal, Metrics.screenPadding)
     }
 
     private func title(_ kind: MediaStream.Kind) -> String {

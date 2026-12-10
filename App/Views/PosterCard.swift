@@ -6,13 +6,7 @@ enum CardStyle {
 
     var aspect: CGFloat { self == .poster ? 2 / 3 : 16 / 9 }
 
-    #if os(tvOS)
-    var width: CGFloat { self == .poster ? 230 : 420 }
-    static let corner: CGFloat = 20
-    #else
-    var width: CGFloat { self == .poster ? 104 : 250 }
-    static let corner: CGFloat = 14
-    #endif
+    var width: CGFloat { self == .poster ? Metrics.posterWidth : Metrics.wideWidth }
 }
 
 extension Item {
@@ -29,7 +23,7 @@ extension Item {
 struct Artwork: View {
     let item: Item
     var style: CardStyle = .poster
-    var corner: CGFloat = CardStyle.corner
+    var corner: CGFloat = Metrics.cardCorner
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -53,11 +47,7 @@ struct Artwork: View {
 }
 
 struct UnwatchedCorner: View {
-    #if os(tvOS)
-    var size: CGFloat = 30
-    #else
-    var size: CGFloat = 18
-    #endif
+    var size: CGFloat = Metrics.unwatchedCorner
 
     var body: some View {
         Path { path in
@@ -75,13 +65,8 @@ struct UnwatchedCorner: View {
 /// An inset capsule along the bottom of artwork showing how much has been watched.
 struct ProgressStrip: View {
     let fraction: Double
-    #if os(tvOS)
-    var height: CGFloat = 8
-    var inset: CGFloat = 14
-    #else
-    var height: CGFloat = 4
-    var inset: CGFloat = 8
-    #endif
+    var height: CGFloat = Metrics.progressHeight
+    var inset: CGFloat = Metrics.progressInset
 
     var body: some View {
         Capsule()
@@ -181,7 +166,7 @@ struct ItemShelf: View {
                     }
                     .scrollTargetLayout()
                 }
-                .contentMargins(.horizontal, screenPadding, for: .scrollContent)
+                .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollClipDisabled()
             }
@@ -191,12 +176,6 @@ struct ItemShelf: View {
 
 /// Adaptive grid columns sized for the card style.
 func gridColumns(_ style: CardStyle) -> [GridItem] {
-    #if os(tvOS)
-    let minimum = style.width
-    let spacing: CGFloat = 48
-    #else
-    let minimum: CGFloat = style == .poster ? 100 : 160
-    let spacing: CGFloat = 12
-    #endif
-    return [GridItem(.adaptive(minimum: minimum), spacing: spacing, alignment: .top)]
+    let minimum = style == .poster ? Metrics.posterGridMinimum : Metrics.wideGridMinimum
+    return [GridItem(.adaptive(minimum: minimum), spacing: Metrics.gridSpacing, alignment: .top)]
 }
