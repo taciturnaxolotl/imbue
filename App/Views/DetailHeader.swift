@@ -56,7 +56,7 @@ struct DetailHeader: View {
         #if os(tvOS)
         16 / 9
         #else
-        item.type == .episode || item.imageTags?["Primary"] == nil ? 16 / 9 : 2 / 3
+        item.type == .episode || !item.hasImage(.primary) ? 16 / 9 : 2 / 3
         #endif
     }
 }

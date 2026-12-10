@@ -2,13 +2,9 @@ import AVFoundation
 import Foundation
 import MediaPlayer
 import ServerKit
-#if canImport(UIKit)
-import UIKit
-#endif
 
-/// What Control Center, the lock screen and AVKit's info panel show for an item: AVKit reads the
-/// metadata items on the native route, the engine's Now Playing session reads the info dictionary
-/// on the software route.
+/// What Control Center, the lock screen and AVKit's info panel show for an item. The engine takes
+/// title and artwork from the metadata items on every route; the info dictionary only adds the line under the title.
 enum NowPlaying {
     static func metadata(for item: Item, artwork: Data?) -> [AVMetadataItem] {
         func entry(_ identifier: AVMetadataIdentifier, _ value: (any NSCopying & NSObjectProtocol)?, dataType: CFString? = nil) -> AVMetadataItem? {
@@ -21,7 +17,7 @@ enum NowPlaying {
             return entry
         }
         return [
-            entry(.commonIdentifierTitle, title(item) as NSString),
+            entry(.commonIdentifierTitle, item.name as NSString),
             entry(.iTunesMetadataTrackSubTitle, subtitle(item) as NSString?),
             entry(.commonIdentifierDescription, item.overview as NSString?),
             entry(.quickTimeMetadataGenre, item.genres?.first as NSString?),
@@ -31,24 +27,11 @@ enum NowPlaying {
         ].compactMap { $0 }
     }
 
-    static func info(for item: Item, artwork: Data?) -> [String: Any] {
-        var info: [String: Any] = [
-            MPMediaItemPropertyTitle: title(item),
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
-        ]
-        info[MPMediaItemPropertyArtist] = subtitle(item)
-        info[MPMediaItemPropertyPlaybackDuration] = item.runtime
-        #if canImport(UIKit)
-        if let artwork, let image = UIImage(data: artwork) {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-        }
-        #endif
-        return info
+    static func info(for item: Item) -> [String: Any] {
+        subtitle(item).map { [MPMediaItemPropertyArtist: $0] } ?? [:]
     }
 
     /// Episodes lead with their own name, under the show and episode number, as Apple's TV app does.
-    static func title(_ item: Item) -> String { item.name }
-
     static func subtitle(_ item: Item) -> String? {
         guard let series = item.seriesName else { return item.productionYear.map(String.init) }
         return [series, item.episodeLabel].compactMap { $0 }.joined(separator: " · ")

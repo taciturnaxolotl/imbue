@@ -8,11 +8,12 @@ struct LiveServerTests {
     let env = ProcessInfo.processInfo.environment
 
     func signIn() async throws -> JellyfinClient {
+        let device = DeviceIdentity(device: "imbue tests", deviceID: "imbue-tests-\(UUID().uuidString)", version: "0.0.0")
         let session = try await JellyfinClient.login(
-            server: try URL.jellyfinServer(env["IMBUE_SERVER"]!),
+            to: try await ServerDiscovery.find(env["IMBUE_SERVER"]!, device: device),
             username: env["IMBUE_USER"] ?? "demo",
             password: env["IMBUE_PASSWORD"] ?? "",
-            device: DeviceIdentity(device: "imbue tests", deviceID: "imbue-tests-\(UUID().uuidString)", version: "0.0.0"))
+            device: device)
         return JellyfinClient(session: session)
     }
 
@@ -29,7 +30,7 @@ struct LiveServerTests {
         let detail = try await client.item(movie.id)
         #expect(detail.mediaSources?.isEmpty == false)
 
-        let plan = try await client.playbackPlan(for: detail)
+        let plan = try await client.playbackPlan(PlaybackRequest(item: detail), quality: .original)
         #expect(plan.streamURL.absoluteString.contains("static=true"))
         #expect(plan.mediaSource.streams.contains { $0.type == .video })
         for sidecar in plan.sidecarSubtitles {
@@ -57,12 +58,12 @@ struct LiveServerTests {
         let client = try await signIn()
         #expect(try await client.measureBandwidth() > 0)
         let movies = try await client.items(ItemQuery(types: [.movie], recursive: true, limit: 20)).items
-        let original = try await client.playbackPlan(for: try #require(movies.first))
         let heavy = try await movies.asyncFirst { try await client.item($0.id).mediaSources?.first?.bitrate ?? 0 > 2_000_000 }
         let movie = try #require(heavy, "no movie over 2 Mb/s to cap")
+        let original = try await client.playbackPlan(PlaybackRequest(item: movie), quality: .original)
         #expect(original.delivery == .directPlay)
 
-        let plan = try await client.playbackPlan(for: movie, quality: .capped(megabits: 1))
+        let plan = try await client.playbackPlan(PlaybackRequest(item: movie), quality: .capped(megabits: 1))
         #expect(plan.delivery == .transcode(maxBitrate: 1_000_000), "stream url \(plan.streamURL)")
         var request = URLRequest(url: plan.streamURL)
         plan.headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
@@ -78,15 +79,19 @@ struct LiveServerTests {
         let views = try await client.views()
         if let view = views.first { _ = try await client.latest(in: view.id) }
 
+        _ = try await client.home()
+
         let shows = try await client.items(ItemQuery(types: [.series], recursive: true, limit: 1))
         if let show = shows.items.first {
             let seasons = try await client.seasons(of: show.id)
             let season = try #require(seasons.first)
             let episodes = try await client.episodes(of: show.id, season: season.id)
             #expect(!episodes.isEmpty)
+            let detail = try await client.detail(for: show)
+            #expect(detail.seasons.count == seasons.count)
+            #expect(detail.nextEpisode != nil)
         }
-        let results = try await client.search("the")
-        #expect(!results.isEmpty)
+        #expect(!(try await client.searchIndex().search("the").isEmpty))
     }
 }
 

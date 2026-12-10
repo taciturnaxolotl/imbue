@@ -40,7 +40,8 @@ public enum JellyfinError: Error, Sendable, LocalizedError {
     /// The credentials or token were refused; the session is no longer usable.
     case unauthorized
     case http(status: Int, body: String)
-    case notDirectPlayable(reason: String)
+    /// The server wouldn't negotiate playback, direct or transcoded.
+    case playbackRefused(reason: String)
 
     public var errorDescription: String? {
         switch self {
@@ -48,7 +49,7 @@ public enum JellyfinError: Error, Sendable, LocalizedError {
         case .serverNotFound(let address): "No Jellyfin server answered at \"\(address)\"."
         case .unauthorized: "The server didn't accept these credentials."
         case .http(let status, _): "The server answered with an error (\(status))."
-        case .notDirectPlayable(let reason): "The server won't direct play this file (\(reason))."
+        case .playbackRefused(let reason): "The server won't play this file (\(reason))."
         }
     }
 }
@@ -69,23 +70,20 @@ struct Transport: Sendable {
         return components.url!
     }
 
-    /// A server-relative url made absolute, query kept as Jellyfin wrote it.
-    func absolute(_ relative: String) -> URL? {
+    /// A server-relative url Jellyfin handed out, made absolute with its query as written. Without
+    /// `keepingToken` the token Jellyfin appends as `ApiKey` is dropped; the auth header carries it.
+    func absolute(_ relative: String, keepingToken: Bool) -> URL? {
         if let url = URL(string: relative), url.scheme != nil { return url }
-        var root = server.absoluteString
-        while root.hasSuffix("/") { root.removeLast() }
-        return URL(string: root + (relative.hasPrefix("/") ? relative : "/" + relative))
-    }
-
-    /// A server-relative delivery url (subtitles) made absolute. Jellyfin appends the token as
-    /// `ApiKey`; it's dropped because the auth header already carries it.
-    func resolve(_ deliveryURL: String) -> URL? {
-        if let absolute = URL(string: deliveryURL), absolute.scheme != nil { return absolute }
-        guard let parsed = URLComponents(string: deliveryURL) else { return nil }
-        let query = (parsed.queryItems ?? [])
-            .filter { !["apikey", "api_key"].contains($0.name.lowercased()) }
-            .reduce(into: [String: String?]()) { $0[$1.name] = $1.value }
-        return url(parsed.path, query)
+        guard var parts = URLComponents(string: relative.hasPrefix("/") ? relative : "/" + relative),
+              var root = URLComponents(url: server, resolvingAgainstBaseURL: false) else { return nil }
+        if !keepingToken {
+            let query = parts.percentEncodedQueryItems?.filter { !["apikey", "api_key"].contains($0.name.lowercased()) }
+            parts.percentEncodedQueryItems = query?.isEmpty == false ? query : nil
+        }
+        while root.percentEncodedPath.hasSuffix("/") { root.percentEncodedPath.removeLast() }
+        root.percentEncodedPath += parts.percentEncodedPath
+        root.percentEncodedQuery = parts.percentEncodedQuery
+        return root.url
     }
 
     @discardableResult
@@ -166,64 +164,5 @@ enum JSON {
         init(_ string: String) { stringValue = string }
         init?(stringValue: String) { self.stringValue = stringValue }
         init?(intValue: Int) { nil }
-    }
-}
-
-extension URL {
-    /// Accepts what people type: `prattle:8096`, `jf.example.com/`, `https://host/base`.
-    public static func jellyfinServer(_ input: String) throws -> URL {
-        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        while text.hasSuffix("/") { text.removeLast() }
-        if !text.contains("://") { text = "http://" + text }
-        guard let url = URL(string: text), let scheme = url.scheme, ["http", "https"].contains(scheme), url.host() != nil else {
-            throw JellyfinError.invalidServerAddress(input)
-        }
-        return url
-    }
-
-    /// Where a typed address may really be, most likely first. Without a port that means Jellyfin's
-    /// defaults (8096 plain, 8920 TLS) as well as a reverse proxy on 443 / 80; without a scheme, both.
-    public static func jellyfinCandidates(_ input: String) throws -> [URL] {
-        let typed = try jellyfinServer(input)
-        let hasScheme = input.contains("://")
-        guard typed.port == nil, var parts = URLComponents(url: typed, resolvingAgainstBaseURL: false) else { return [typed] }
-        let options: [(scheme: String, port: Int?)] = hasScheme
-            ? (typed.scheme == "https" ? [("https", nil), ("https", 8920)] : [("http", 8096), ("http", nil)])
-            : [("http", 8096), ("https", nil), ("https", 8920), ("http", nil)]
-        return options.compactMap { option in
-            parts.scheme = option.scheme
-            parts.port = option.port
-            return parts.url
-        }
-    }
-}
-
-extension JellyfinClient {
-    /// Resolves a typed address to a server that answers as Jellyfin, trying the likely ports at once.
-    public static func findServer(_ input: String, device: DeviceIdentity, timeout: TimeInterval = 6) async throws -> DiscoveredServer {
-        let candidates = try URL.jellyfinCandidates(input)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-
-        // Settles as soon as every more likely candidate has failed, not when the slowest one times out.
-        let best = await withTaskGroup(of: (Int, DiscoveredServer?).self) { group -> DiscoveredServer? in
-            for (rank, url) in candidates.enumerated() {
-                group.addTask { (rank, try? await DiscoveredServer(address: url, info: publicInfo(at: url, device: device, urlSession: session))) }
-            }
-            var answers: [Int: DiscoveredServer?] = [:]
-            for await (rank, answer) in group {
-                answers[rank] = answer
-                for rank in candidates.indices {
-                    guard let settled = answers[rank] else { break }
-                    if let server = settled { group.cancelAll(); return server }
-                }
-            }
-            return nil
-        }
-        guard let best else { throw JellyfinError.serverNotFound(input) }
-        return best
     }
 }

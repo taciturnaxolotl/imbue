@@ -16,6 +16,14 @@ import Testing
         #expect(ServerDiscovery.hostsAround(ip: 0x6469_F736, netmask: 0xFFC0_0000).isEmpty)   // 100.105.x (CGNAT / Tailscale)
         #expect(ServerDiscovery.hostsAround(ip: 0x0808_0808, netmask: 0xFFFF_FF00).isEmpty)
     }
+
+    @Test func walksOutwardWithoutEnumeratingASlash8() {
+        let hosts = ServerDiscovery.hostsAround(ip: 0x0A00_0001, netmask: 0xFF00_0000)   // 10.0.0.1/8
+        #expect(hosts.count == ServerDiscovery.maxHosts)
+        #expect(hosts.prefix(3) == ["10.0.0.2", "10.0.0.3", "10.0.0.4"], "nothing below the network address")
+        #expect(ServerDiscovery.hostsAround(ip: 0xC0A8_0101, netmask: 0xFFFF_FFFE).isEmpty)   // a /31 has no other hosts
+        #expect(ServerDiscovery.hostsAround(ip: 0xC0A8_0101, netmask: 0xFFFF_FFFC) == ["192.168.1.2"])
+    }
 }
 
 /// `IMBUE_DISCOVER=1 swift test --filter discoversOnThisNetwork` lists what this machine can find.

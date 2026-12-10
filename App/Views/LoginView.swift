@@ -104,7 +104,7 @@ struct LoginView: View {
         busy = true
         defer { busy = false }
         do {
-            let found = try await JellyfinClient.findServer(address, device: AppModel.device)
+            let found = try await ServerDiscovery.find(address, device: AppModel.device)
             withAnimation { server = found; error = nil }
         } catch {
             self.error = error.localizedDescription
@@ -116,7 +116,7 @@ struct LoginView: View {
         busy = true
         defer { busy = false }
         do {
-            try await model.signIn(server: server.address, username: username, password: password)
+            try await model.signIn(to: server, username: username, password: password)
         } catch {
             self.error = error.localizedDescription
         }

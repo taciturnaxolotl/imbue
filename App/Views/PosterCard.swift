@@ -13,7 +13,7 @@ extension Item {
     /// Landscape art: an episode's own still first, then thumbs and backdrops.
     var wideImageKinds: [ImageKind] {
         if type == .episode {
-            return imageTags?["Primary"] != nil ? [.primary, .thumb, .backdrop] : [.thumb, .backdrop, .primary]
+            return hasImage(.primary) ? [.primary, .thumb, .backdrop] : [.thumb, .backdrop, .primary]
         }
         return [.backdrop, .thumb, .primary]
     }

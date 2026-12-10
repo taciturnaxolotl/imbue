@@ -1,11 +1,22 @@
 import Foundation
 
 /// Jellyfin counts time in 100 ns ticks.
-public enum Ticks {
-    public static let perSecond: Double = 10_000_000
+enum Ticks {
+    static let perSecond: Double = 10_000_000
 
-    public static func seconds(_ ticks: Int64) -> TimeInterval { Double(ticks) / perSecond }
-    public static func ticks(_ seconds: TimeInterval) -> Int64 { Int64((seconds * perSecond).rounded()) }
+    static func seconds(_ ticks: Int64) -> TimeInterval { Double(ticks) / perSecond }
+    static func ticks(_ seconds: TimeInterval) -> Int64 { Int64((seconds * perSecond).rounded()) }
+}
+
+/// A wire string decoded as an enum, with anything newer than this client landing on `other`.
+public protocol LenientDecodable: RawRepresentable<String>, Decodable {
+    static var other: Self { get }
+}
+
+extension LenientDecodable {
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+    }
 }
 
 public struct ServerInfo: Codable, Sendable, Hashable {
@@ -42,7 +53,7 @@ public struct UserData: Codable, Sendable, Hashable {
 }
 
 public struct Item: Codable, Sendable, Hashable, Identifiable {
-    public enum Kind: String, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable, LenientDecodable {
         case movie = "Movie"
         case series = "Series"
         case season = "Season"
@@ -56,16 +67,28 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
         case trailer = "Trailer"
         case other
 
-        public init(from decoder: any Decoder) throws {
-            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
-        }
-
         public var isPlayable: Bool {
             switch self {
             case .movie, .episode, .video, .musicVideo, .trailer: true
             default: false
             }
         }
+
+        public var isTV: Bool { [.episode, .series, .season].contains(self) }
+
+        /// Playable things and shows get a detail page; containers get a grid.
+        public var hasDetailPage: Bool { isPlayable || self == .series || self == .season }
+    }
+
+    public enum CollectionType: String, Codable, Sendable, LenientDecodable {
+        case movies
+        case tvShows = "tvshows"
+        case homeVideos = "homevideos"
+        case boxSets = "boxsets"
+        case music
+        case musicVideos = "musicvideos"
+        case playlists
+        case other
     }
 
     public let id: String
@@ -80,16 +103,13 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     public var communityRating: Double?
     public var criticRating: Double?
     public var officialRating: String?
-    public var collectionType: String?
-    public var isFolder: Bool?
+    public var collectionType: CollectionType?
     public var childCount: Int?
     public var seriesID: String?
     public var seriesName: String?
     public var seasonID: String?
-    public var seasonName: String?
     public var indexNumber: Int?
     public var parentIndexNumber: Int?
-    public var primaryImageAspectRatio: Double?
     public var imageTags: [String: String]?
     public var backdropImageTags: [String]?
     public var parentBackdropItemID: String?
@@ -118,6 +138,50 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
         guard type == .episode, let episode = indexNumber else { return nil }
         return parentIndexNumber.map { "S\($0):E\(episode)" } ?? "E\(episode)"
     }
+
+    /// How far through an unfinished item the viewer is, 0...1; nil when unstarted or played.
+    public var playedFraction: Double? {
+        guard userData?.played != true else { return nil }
+        if let percent = userData?.playedPercentage, percent > 0 { return min(percent / 100, 1) }
+        guard let position = userData?.resumePosition, let runtime, runtime > 0 else { return nil }
+        return min(position / runtime, 1)
+    }
+
+    /// What's left after the resume point; nil when there is no resume point.
+    public var remaining: TimeInterval? {
+        guard let runtime, let position = userData?.resumePosition, runtime > position else { return nil }
+        return runtime - position
+    }
+
+    /// Never started: no resume point and not played, or for a show, unplayed episodes and none begun.
+    public var isUnwatched: Bool {
+        if type == .series || type == .season { return (userData?.unplayedItemCount ?? 0) > 0 && userData?.playedPercentage == nil }
+        return type.isPlayable && userData?.played != true && userData?.resumePosition == nil
+    }
+
+    /// Whether the item has art of its own of this kind, without the parent fallbacks `imageURL` makes.
+    public func hasImage(_ kind: ImageKind) -> Bool {
+        kind == .backdrop ? backdropImageTags?.isEmpty == false : imageTags?[kind.rawValue] != nil
+    }
+}
+
+/// A per-user flag on an item, set and cleared through its own endpoint.
+public enum UserFlag: Sendable {
+    case played, favorite
+
+    public var field: WritableKeyPath<UserData, Bool?> {
+        switch self {
+        case .played: \.played
+        case .favorite: \.isFavorite
+        }
+    }
+
+    var path: String {
+        switch self {
+        case .played: "UserPlayedItems"
+        case .favorite: "UserFavoriteItems"
+        }
+    }
 }
 
 public struct MediaURL: Codable, Sendable, Hashable {
@@ -128,13 +192,6 @@ public struct MediaURL: Codable, Sendable, Hashable {
 public struct Page<Element: Sendable & Decodable>: Sendable, Decodable {
     public let items: [Element]
     public let totalRecordCount: Int
-    public let startIndex: Int?
-
-    public init(items: [Element], totalRecordCount: Int, startIndex: Int?) {
-        self.items = items
-        self.totalRecordCount = totalRecordCount
-        self.startIndex = startIndex
-    }
 }
 
 public struct MediaSource: Codable, Sendable, Hashable, Identifiable {
@@ -157,15 +214,21 @@ public struct MediaSource: Codable, Sendable, Hashable, Identifiable {
 }
 
 public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
-    public enum Kind: String, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable, LenientDecodable {
         case video = "Video"
         case audio = "Audio"
         case subtitle = "Subtitle"
         case other
+    }
 
-        public init(from decoder: any Decoder) throws {
-            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
-        }
+    /// How a subtitle reaches the client, as the server decided it.
+    public enum Delivery: String, Codable, Sendable, LenientDecodable {
+        case encode = "Encode"
+        case embed = "Embed"
+        case external = "External"
+        case hls = "Hls"
+        case drop = "Drop"
+        case other
     }
 
     public let index: Int
@@ -174,11 +237,8 @@ public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
     public var language: String?
     public var title: String?
     public var displayTitle: String?
-    public var isDefault: Bool?
-    public var isForced: Bool?
-    public var isHearingImpaired: Bool?
     public var isExternal: Bool?
-    public var deliveryMethod: String?
+    public var deliveryMethod: Delivery?
     public var deliveryURL: String?
     public var channels: Int?
     public var width: Int?
@@ -192,7 +252,7 @@ public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
 
     public var id: Int { index }
     /// Embedded picture subtitles (PGS, VobSub, DVB), which a transcode has to burn in.
-    public var isBitmapSubtitle: Bool {
+    var isBitmapSubtitle: Bool {
         isExternal != true && DeviceProfile.bitmapSubtitles.contains(codec?.lowercased() ?? "")
     }
     public var label: String { displayTitle ?? title ?? language ?? codec ?? "Track \(index)" }

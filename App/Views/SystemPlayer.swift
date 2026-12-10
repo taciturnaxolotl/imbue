@@ -77,12 +77,8 @@ struct SystemPlayer: UIViewControllerRepresentable {
             #if os(tvOS)
             appliesPreferredDisplayCriteriaAutomatically = false
             #endif
-            engine.$currentAVPlayer.receive(on: RunLoop.main).sink { [weak self] player in
+            engine.$currentAVPlayer.sink { [weak self] player in
                 self?.player = player
-            }.store(in: &subscriptions)
-            // Each load starts with the renditions deselected; AVKit draws whichever subtitle the engine has on.
-            engine.$currentAVPlayerItem.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak engine] _ in
-                engine?.setNativeSubtitleRendering(true)
             }.store(in: &subscriptions)
         }
 

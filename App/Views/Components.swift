@@ -53,14 +53,14 @@ struct ItemImage: View {
     }
 
     var body: some View {
-        let url = kinds.lazy.compactMap { model.client?.imageURL(item, kind: $0, maxWidth: Int(width * 2)) }.first
+        let url = model.client?.imageURL(item, preferring: kinds, maxWidth: Int(width * 2))
         AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
             if let image = phase.image {
                 image.resizable().scaledToFill()
             } else {
                 Rectangle().fill(Color.imbueFill).overlay {
                     if url == nil || phase.error != nil {
-                        Image(systemName: [.episode, .series, .season].contains(item.type) ? "tv" : "film")
+                        Image(systemName: item.type.isTV ? "tv" : "film")
                             .font(.title2).foregroundStyle(.tertiary)
                     }
                 }
@@ -115,9 +115,10 @@ struct ItemDestination: View {
     let item: Item
 
     var body: some View {
-        switch item.type {
-        case .movie, .episode, .video, .musicVideo, .trailer, .series, .season: ItemDetailView(item: item)
-        default: LibraryView(parent: item)
+        if item.type.hasDetailPage {
+            ItemDetailView(item: item)
+        } else {
+            LibraryView(parent: item)
         }
     }
 }
@@ -163,17 +164,5 @@ func formatRuntime(_ seconds: TimeInterval) -> String {
 }
 
 extension Item {
-    var playedFraction: Double? {
-        guard userData?.played != true else { return nil }
-        if let percent = userData?.playedPercentage, percent > 0 { return min(percent / 100, 1) }
-        guard let position = userData?.resumePosition, let runtime, runtime > 0 else { return nil }
-        return min(position / runtime, 1)
-    }
-
-    var isUnwatched: Bool {
-        if type == .series || type == .season { return (userData?.unplayedItemCount ?? 0) > 0 && userData?.playedPercentage == nil }
-        return type.isPlayable && userData?.played != true && userData?.resumePosition == nil
-    }
-
     var yearText: String? { productionYear.map(String.init) }
 }

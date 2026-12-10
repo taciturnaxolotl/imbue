@@ -52,23 +52,18 @@ struct PlayButton: View {
 }
 
 enum UserDataToggle {
-    case played, favorite
-
     /// Flips the flag optimistically and rolls back if the server refuses.
-    @MainActor static func toggle(_ flag: UserDataToggle, on item: Binding<Item>, model: AppModel) {
+    @MainActor static func toggle(_ flag: UserFlag, on item: Binding<Item>, model: AppModel) {
         guard model.client != nil else { return }
         let id = item.wrappedValue.id
-        let field: WritableKeyPath<UserData, Bool?> = flag == .played ? \.played : \.isFavorite
+        let field = flag.field
         let current = item.wrappedValue.userData?[keyPath: field] == true
         var data = item.wrappedValue.userData ?? UserData()
         data[keyPath: field] = !current
         item.wrappedValue.userData = data
         Task {
             do {
-                switch flag {
-                case .played: try await model.setPlayed(!current, for: id)
-                case .favorite: try await model.setFavorite(!current, for: id)
-                }
+                try await model.set(flag, !current, for: id)
             } catch {
                 item.wrappedValue.userData?[keyPath: field] = current
             }

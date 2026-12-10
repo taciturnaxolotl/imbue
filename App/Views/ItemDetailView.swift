@@ -166,8 +166,7 @@ private struct DetailContent: View {
             if let trailerURL {
                 Button("Watch Trailer", systemImage: "film") { openURL(trailerURL) }
             }
-            if let server = model.client?.session.server,
-               let web = URL(string: server.absoluteString + "/web/#/details?id=\(item.id)") {
+            if let web = model.client?.webURL(for: item) {
                 Button("Open in Jellyfin", systemImage: "safari") { openURL(web) }
             }
         } label: {

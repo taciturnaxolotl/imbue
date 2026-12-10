@@ -9,7 +9,7 @@ struct PlayerHost: View {
     @ObservedObject var engine: AetherEngine
 
     var body: some View {
-        let playing = model.isStartingPlayback || model.player.plan != nil
+        let playing = model.player.isActive
         SystemPlayer(engine: engine, isActive: playing && engine.videoRoute != .software) { model.stopPlayback() }
             .frame(width: 0, height: 0)
             .fullScreenCover(isPresented: Binding(get: { playing && engine.videoRoute == .software },

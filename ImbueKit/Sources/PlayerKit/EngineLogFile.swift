@@ -3,10 +3,10 @@ import Foundation
 
 /// Mirrors the engine's log into `Library/Caches/engine.log`, one file per launch, so a session on a
 /// device can be read back afterwards (`devicectl device copy from --domain-type appDataContainer`).
-enum EngineLogFile {
+public enum EngineLogFile {
     static let url = URL.cachesDirectory.appending(path: "engine.log")
 
-    static func install() {
+    public static func install() {
         try? Data().write(to: url)
         guard let handle = try? FileHandle(forWritingTo: url) else { return }
         let queue = DispatchQueue(label: "sh.dunkirk.imbue.engine-log")

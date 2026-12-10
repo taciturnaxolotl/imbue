@@ -7,6 +7,7 @@ struct ImbueApp: App {
     @State private var model = AppModel()
 
     init() {
+        EngineLogFile.install()
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)
     }
 
@@ -22,14 +23,11 @@ struct ImbueApp: App {
             .environment(model)
             .preferredColorScheme(.dark)
             .tint(.imbueAccent)
-            .onChange(of: model.player.plan == nil) { _, ended in
-                if ended { model.libraryRevision += 1 }
-            }
             .background { PlayerHost(engine: model.player.engine).environment(model) }
             .alert("Can't play", isPresented: model.playbackErrorBinding) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(model.playbackError ?? "")
+                Text(model.player.error ?? "")
             }
         }
     }

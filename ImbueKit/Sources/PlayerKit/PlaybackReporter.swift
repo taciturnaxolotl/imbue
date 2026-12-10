@@ -5,36 +5,52 @@ import ServerKit
 /// between is sent in order by a single drain task, so the server never sees a report out of sequence.
 @MainActor
 final class PlaybackReporter {
-    private let send: AsyncStream<(PlaybackProgress.Kind, PlaybackProgress)>.Continuation
-    private var heartbeat: Task<Void, Never>?
-
-    init(client: JellyfinClient, start: PlaybackProgress) {
-        let (stream, continuation) = AsyncStream<(PlaybackProgress.Kind, PlaybackProgress)>.makeStream()
-        send = continuation
-        Task {
-            for await (kind, progress) in stream { try? await client.report(kind, progress) }
-        }
-        continuation.yield((.start, start))
+    /// Where playback stands at one report.
+    struct State {
+        let position: TimeInterval
+        let isPaused: Bool
+        let audio: MediaStream?
+        let subtitle: MediaStream?
     }
 
-    /// Starts the 10 s progress heartbeat; `snapshot` is read on each beat.
-    func beat(every interval: Duration = .seconds(10), _ snapshot: @escaping @MainActor () -> PlaybackProgress?) {
+    private let plan: PlaybackPlan
+    private let send: AsyncStream<(PlaybackProgress.Kind, PlaybackProgress)>.Continuation
+    private let drain: Task<Void, Never>
+    private var heartbeat: Task<Void, Never>?
+
+    /// Reports `start` now and `read()` every `interval` until stopped.
+    init(client: JellyfinClient, plan: PlaybackPlan, every interval: Duration = .seconds(10),
+         read: @escaping @MainActor () -> State?) {
+        let (stream, continuation) = AsyncStream<(PlaybackProgress.Kind, PlaybackProgress)>.makeStream()
+        self.plan = plan
+        send = continuation
+        drain = Task {
+            for await (kind, progress) in stream { try? await client.report(kind, progress) }
+        }
+        if let start = read() { continuation.yield((.start, report(start))) }
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
-                guard !Task.isCancelled else { return }
-                if let progress = snapshot() { self?.progress(progress) }
+                guard !Task.isCancelled, let state = read() else { return }
+                self?.progress(state)
             }
         }
     }
 
-    func progress(_ progress: PlaybackProgress) {
-        send.yield((.progress, progress))
+    func progress(_ state: State) {
+        send.yield((.progress, report(state)))
     }
 
-    func stop(_ progress: PlaybackProgress) {
+    /// Sends `stop` last; the returned task finishes once the server has every report.
+    func stop(_ state: State) -> Task<Void, Never> {
         heartbeat?.cancel()
-        send.yield((.stop, progress))
+        send.yield((.stop, report(state)))
         send.finish()
+        return drain
+    }
+
+    private func report(_ state: State) -> PlaybackProgress {
+        PlaybackProgress(plan: plan, position: state.position, isPaused: state.isPaused,
+                         audioStreamIndex: state.audio?.index, subtitleStreamIndex: state.subtitle?.index)
     }
 }

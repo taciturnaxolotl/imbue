@@ -4,17 +4,10 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
 
-    struct Rows: Sendable {
-        var resume: [Item]
-        var nextUp: [Item]
-        var latest: [(library: Item, items: [Item])]
-        var favorites: [Item]
-    }
-
     var body: some View {
         if let client = model.client {
             Loader(refreshKey: model.libraryRevision) {
-                try await Self.rows(client)
+                try await client.home()
             } content: { rows in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 32) {
@@ -29,7 +22,7 @@ struct HomeView: View {
                     .padding(.bottom, 32)
                 }
                 .overlay {
-                    if rows.resume.isEmpty && rows.nextUp.isEmpty && rows.latest.allSatisfy(\.items.isEmpty) && rows.favorites.isEmpty {
+                    if rows.isEmpty {
                         ContentUnavailableView("Nothing here yet", systemImage: "film.stack",
                                                description: Text("Add some movies or shows to your server."))
                     }
@@ -39,21 +32,5 @@ struct HomeView: View {
             .imbueScreen()
             .itemDestinations()
         }
-    }
-
-    private static func rows(_ client: JellyfinClient) async throws -> Rows {
-        async let resume = client.resume()
-        async let nextUp = client.nextUp()
-        async let favorites = client.favorites(limit: 24)
-        let libraries = try await client.views().filter { ["movies", "tvshows", "homevideos", nil].contains($0.collectionType) }
-        let latest = try await withThrowingTaskGroup(of: (Int, Item, [Item]).self) { group in
-            for (index, library) in libraries.enumerated() {
-                group.addTask { (index, library, try await client.latest(in: library.id)) }
-            }
-            var rows: [(Int, Item, [Item])] = []
-            for try await row in group { rows.append(row) }
-            return rows.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
-        }
-        return Rows(resume: try await resume, nextUp: try await nextUp, latest: latest, favorites: try await favorites)
     }
 }

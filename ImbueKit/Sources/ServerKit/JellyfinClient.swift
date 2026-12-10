@@ -1,30 +1,27 @@
 import Foundation
 
 public struct ItemQuery: Sendable, Hashable {
-    public enum Sort: String, Sendable, CaseIterable {
+    public enum Sort: String, Sendable {
         case name = "SortName"
         case dateAdded = "DateCreated"
         case premiereDate = "PremiereDate"
         case rating = "CommunityRating"
-        case random = "Random"
     }
 
     public var parentID: String?
     public var types: [Item.Kind] = []
     public var recursive = false
-    public var searchTerm: String?
     public var sort: Sort = .name
     public var descending = false
     public var favoritesOnly = false
     public var startIndex = 0
     public var limit = 100
 
-    public init(parentID: String? = nil, types: [Item.Kind] = [], recursive: Bool = false, searchTerm: String? = nil,
-                sort: Sort = .name, descending: Bool = false, favoritesOnly: Bool = false, startIndex: Int = 0, limit: Int = 100) {
+    public init(parentID: String? = nil, types: [Item.Kind] = [], recursive: Bool = false, sort: Sort = .name,
+                descending: Bool = false, favoritesOnly: Bool = false, startIndex: Int = 0, limit: Int = 100) {
         self.parentID = parentID
         self.types = types
         self.recursive = recursive
-        self.searchTerm = searchTerm
         self.sort = sort
         self.descending = descending
         self.favoritesOnly = favoritesOnly
@@ -40,11 +37,37 @@ public enum ImageKind: String, Sendable {
     case logo = "Logo"
 }
 
+/// The home screen's rows.
+public struct Home: Sendable {
+    public struct Latest: Sendable {
+        public let library: Item
+        public let items: [Item]
+    }
+
+    public var resume: [Item]
+    public var nextUp: [Item]
+    /// One row per movie, show or home video library, in the server's library order.
+    public var latest: [Latest]
+    public var favorites: [Item]
+
+    public var isEmpty: Bool { resume.isEmpty && nextUp.isEmpty && latest.allSatisfy(\.items.isEmpty) && favorites.isEmpty }
+}
+
+/// What a detail page shows: the full item, and around it what the server knows to go with it.
+public struct ItemDetail: Sendable {
+    public var item: Item
+    /// A series' seasons; empty for anything else.
+    public var seasons: [Item]
+    /// For a series, the episode the Play button starts.
+    public var nextEpisode: Item?
+    public var similar: [Item]
+}
+
 public struct JellyfinClient: Sendable {
     public let session: Session
     let transport: Transport
 
-    static let itemFields = "Overview,Genres,Taglines,PrimaryImageAspectRatio,ChildCount"
+    static let itemFields = "Overview,Genres,Taglines,ChildCount"
 
     public init(session: Session, urlSession: URLSession = .shared) {
         self.session = session
@@ -53,20 +76,15 @@ public struct JellyfinClient: Sendable {
 
     // MARK: sign in
 
-    public static func publicInfo(at server: URL, device: DeviceIdentity, urlSession: URLSession = .shared) async throws -> ServerInfo {
-        try await Transport(server: server, device: device, token: nil, urlSession: urlSession).get("System/Info/Public")
-    }
-
-    public static func login(server: URL, username: String, password: String, device: DeviceIdentity,
+    public static func login(to server: DiscoveredServer, username: String, password: String, device: DeviceIdentity,
                              urlSession: URLSession = .shared) async throws -> Session {
         struct Credentials: Encodable { let username: String; let pw: String }
         struct Result: Decodable { let user: User; let accessToken: String }
 
-        let transport = Transport(server: server, device: device, token: nil, urlSession: urlSession)
-        async let info = publicInfo(at: server, device: device, urlSession: urlSession)
-        async let result: Result = transport.post("Users/AuthenticateByName", body: Credentials(username: username, pw: password))
-        let (serverName, signedIn) = try await (info.serverName, result)
-        return Session(server: server, serverName: serverName, user: signedIn.user, accessToken: signedIn.accessToken, device: device)
+        let transport = Transport(server: server.address, device: device, token: nil, urlSession: urlSession)
+        let result: Result = try await transport.post("Users/AuthenticateByName", body: Credentials(username: username, pw: password))
+        return Session(server: server.address, serverName: server.info.serverName, user: result.user,
+                       accessToken: result.accessToken, device: device)
     }
 
     public func logout() async {
@@ -91,7 +109,6 @@ public struct JellyfinClient: Sendable {
             "parentId": query.parentID,
             "includeItemTypes": query.types.isEmpty ? nil : query.types.map(\.rawValue).joined(separator: ","),
             "recursive": String(query.recursive),
-            "searchTerm": query.searchTerm,
             "sortBy": query.sort.rawValue + (query.sort == .name ? "" : ",SortName"),
             "sortOrder": query.descending ? "Descending" : "Ascending",
             "filters": query.favoritesOnly ? "IsFavorite" : nil,
@@ -99,10 +116,6 @@ public struct JellyfinClient: Sendable {
             "limit": String(query.limit),
             "enableTotalRecordCount": "true",
         ])
-    }
-
-    public func search(_ term: String, limit: Int = 50) async throws -> [Item] {
-        try await items(ItemQuery(types: [.movie, .series, .episode], recursive: true, searchTerm: term, limit: limit)).items
     }
 
     public func resume(limit: Int = 20) async throws -> [Item] {
@@ -139,31 +152,59 @@ public struct JellyfinClient: Sendable {
         try await list("Shows/\(seriesID)/Episodes", ["seasonId": seasonID])
     }
 
+    /// Resume, next up, the latest in each video library and favorites, all fetched at once.
+    public func home() async throws -> Home {
+        async let resume = self.resume()
+        async let nextUp = self.nextUp()
+        async let favorites = self.favorites(limit: 24)
+        let libraries = try await views().filter { [.movies, .tvShows, .homeVideos, nil].contains($0.collectionType) }
+        let latest = try await withThrowingTaskGroup(of: (Int, [Item]).self) { group in
+            for (index, library) in libraries.enumerated() {
+                group.addTask { (index, try await self.latest(in: library.id)) }
+            }
+            let rows = try await group.reduce(into: [Int: [Item]]()) { $0[$1.0] = $1.1 }
+            return libraries.indices.map { Home.Latest(library: libraries[$0], items: rows[$0] ?? []) }
+        }
+        return try await Home(resume: resume, nextUp: nextUp, latest: latest, favorites: favorites)
+    }
+
+    /// The full item, its similar titles, and for a series its seasons and the episode to play next.
+    /// Only the item itself and a series' seasons are required; the rest is best effort.
+    public func detail(for item: Item) async throws -> ItemDetail {
+        async let full = self.item(item.id)
+        async let similar = [.movie, .series, .video].contains(item.type) ? (try? self.similar(to: item.id)) ?? [] : []
+        guard item.type == .series else { return try await ItemDetail(item: full, seasons: [], similar: similar) }
+        async let nextUp = try? self.nextUp(seriesID: item.id, limit: 1).first
+        let seasons = try await self.seasons(of: item.id)
+        var next = await nextUp
+        // Nothing in progress: the first episode, skipping specials (season 0) when there are real seasons.
+        if next == nil, let season = seasons.first(where: { $0.indexNumber != 0 }) ?? seasons.first {
+            next = try? await episodes(of: item.id, season: season.id).first
+        }
+        return try await ItemDetail(item: full, seasons: seasons, nextEpisode: next, similar: similar)
+    }
+
     // MARK: user data
 
-    public func setPlayed(_ played: Bool, item id: Item.ID) async throws {
-        try await transport.send(played ? "POST" : "DELETE", "UserPlayedItems/\(id)", query: ["userId": session.user.id])
+    public func set(_ flag: UserFlag, _ on: Bool, item id: Item.ID) async throws {
+        try await transport.send(on ? "POST" : "DELETE", "\(flag.path)/\(id)", query: ["userId": session.user.id])
     }
 
-    public func setFavorite(_ favorite: Bool, item id: Item.ID) async throws {
-        try await transport.send(favorite ? "POST" : "DELETE", "UserFavoriteItems/\(id)", query: ["userId": session.user.id])
-    }
-
-    // MARK: images
+    // MARK: urls
 
     /// Image urls are unauthenticated on Jellyfin, so they can go straight into `AsyncImage`.
     public func imageURL(_ item: Item, kind: ImageKind = .primary, maxWidth: Int) -> URL? {
         let source: (id: String, tag: String)? = switch kind {
         case .backdrop:
             item.backdropImageTags?.first.map { (item.id, $0) }
-                ?? zip(item.parentBackdropItemID, item.parentBackdropImageTags?.first)
-        case .primary where item.type == .episode && item.imageTags?["Primary"] == nil:
-            zip(item.seriesID, item.seriesPrimaryImageTag)
+                ?? both(item.parentBackdropItemID, item.parentBackdropImageTags?.first)
+        case .primary where item.type == .episode && !item.hasImage(.primary):
+            both(item.seriesID, item.seriesPrimaryImageTag)
         case .logo:
-            item.imageTags?["Logo"].map { (item.id, $0) } ?? zip(item.parentLogoItemID, item.parentLogoImageTag)
+            item.imageTags?["Logo"].map { (item.id, $0) } ?? both(item.parentLogoItemID, item.parentLogoImageTag)
         case .thumb:
-            item.imageTags?["Thumb"].map { (item.id, $0) } ?? zip(item.parentThumbItemID, item.parentThumbImageTag)
-                ?? zip(item.seriesID, item.seriesThumbImageTag)
+            item.imageTags?["Thumb"].map { (item.id, $0) } ?? both(item.parentThumbItemID, item.parentThumbImageTag)
+                ?? both(item.seriesID, item.seriesThumbImageTag)
         default:
             item.imageTags?[kind.rawValue].map { (item.id, $0) }
         }
@@ -172,9 +213,21 @@ public struct JellyfinClient: Sendable {
             "tag": source.tag, "maxWidth": String(maxWidth), "quality": "90",
         ])
     }
+
+    /// The first of `kinds` the item has, its own or borrowed from a parent.
+    public func imageURL(_ item: Item, preferring kinds: [ImageKind], maxWidth: Int) -> URL? {
+        kinds.lazy.compactMap { imageURL(item, kind: $0, maxWidth: maxWidth) }.first
+    }
+
+    /// The item's page in Jellyfin's own web client.
+    public func webURL(for item: Item) -> URL? {
+        var components = URLComponents(url: session.server.appending(path: "web/"), resolvingAgainstBaseURL: false)
+        components?.fragment = "/details?id=\(item.id)"
+        return components?.url
+    }
 }
 
-private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? {
+private func both<A, B>(_ a: A?, _ b: B?) -> (A, B)? {
     guard let a, let b else { return nil }
     return (a, b)
 }

@@ -33,7 +33,15 @@ import Testing
     ])
     func resolvesDeliveryURLWithoutToken(server: String, path: String, expected: String) {
         let transport = Transport(server: URL(string: server)!, device: device, token: nil, urlSession: .shared)
-        #expect(transport.resolve(path)?.absoluteString == expected)
+        #expect(transport.absolute(path, keepingToken: false)?.absoluteString == expected)
+    }
+
+    @Test func keepsQueriesVerbatimIncludingRepeatedKeys() {
+        let transport = Transport(server: URL(string: "https://host/jf/")!, device: device, token: nil, urlSession: .shared)
+        #expect(transport.absolute("/videos/1/master.m3u8?a=1&a=2&ApiKey=t&x=%2F", keepingToken: true)?.absoluteString
+            == "https://host/jf/videos/1/master.m3u8?a=1&a=2&ApiKey=t&x=%2F")
+        #expect(transport.absolute("Videos/1/Stream.srt?b=2&b=1&ApiKey=s", keepingToken: false)?.absoluteString
+            == "https://host/jf/Videos/1/Stream.srt?b=2&b=1")
     }
 
     @Test(arguments: [("SeriesId", "seriesID"), ("DeliveryUrl", "deliveryURL"), ("Id", "id"), ("IsHD", "isHD"), ("ImageTags", "imageTags")])
@@ -92,8 +100,8 @@ import Testing
         let item = try JSON.decoder.decode(Item.self, from: Data(Self.episode.utf8))
         let source = item.mediaSources![0]
         let sidecar = SidecarSubtitle(streamIndex: 0, url: URL(string: "http://x/0.srt")!, name: "srt", language: nil)
-        let plan = PlaybackPlan(item: item, mediaSource: source, delivery: .directPlay,
-                                streamURL: URL(string: "http://x")!, headers: [:], playSessionID: nil, startPosition: nil,
+        let plan = PlaybackPlan(request: PlaybackRequest(item: item), mediaSource: source, delivery: .directPlay,
+                                streamURL: URL(string: "http://x")!, headers: [:], playSessionID: nil,
                                 sidecarSubtitles: [sidecar], audioStream: nil, subtitleStream: nil)
         #expect(plan.containerIndex(of: 1) == 0)
         #expect(plan.containerIndex(of: 2) == 1)
@@ -105,7 +113,7 @@ import Testing
         #expect(plan.route(of: streams[0]) == .sidecar(ordinal: 0))
         #expect(plan.route(of: streams[3]) == .embedded(containerIndex: 2))
         var burned = streams[3]
-        burned.deliveryMethod = "Encode"
+        burned.deliveryMethod = .encode
         #expect(plan.route(of: burned) == .burnedIn)
     }
 
@@ -115,6 +123,26 @@ import Testing
         #expect(url?.absoluteString == "https://host/jf/Items/show/Images/Primary?maxWidth=300&quality=90&tag=stag")
         #expect(client(server: "https://host/jf").imageURL(item, kind: .thumb, maxWidth: 300)?.absoluteString
             == "https://host/jf/Items/ep1/Images/Thumb?maxWidth=300&quality=90&tag=ttag")
+        #expect(client(server: "https://host/jf").imageURL(item, preferring: [.logo, .backdrop, .thumb], maxWidth: 300)?.absoluteString
+            == "https://host/jf/Items/ep1/Images/Thumb?maxWidth=300&quality=90&tag=ttag")
+        #expect(client(server: "https://host/jf").imageURL(item, preferring: [.logo], maxWidth: 300) == nil)
+        #expect(item.hasImage(.thumb) && !item.hasImage(.primary) && !item.hasImage(.backdrop))
+    }
+
+    @Test func decodesUnknownWireStringsAsOther() throws {
+        let json = #"{ "Name": "Lib", "Id": "l", "Type": "CollectionFolder", "CollectionType": "tvshows" }"#
+        #expect(try JSON.decoder.decode(Item.self, from: Data(json.utf8)).collectionType == .tvShows)
+        let odd = #"{ "Name": "Lib", "Id": "l", "Type": "Hologram", "CollectionType": "holograms" }"#
+        let item = try JSON.decoder.decode(Item.self, from: Data(odd.utf8))
+        #expect(item.type == .other && item.collectionType == .other)
+        let stream = #"{ "Index": 0, "Type": "Subtitle", "DeliveryMethod": "Encode" }"#
+        #expect(try JSON.decoder.decode(MediaStream.self, from: Data(stream.utf8)).deliveryMethod == .encode)
+    }
+
+    @Test func webURLKeepsTheBasePath() {
+        let item = Item(id: "abc", name: "n", type: .movie)
+        #expect(client(server: "https://host/jf/").webURL(for: item)?.absoluteString == "https://host/jf/web/#/details?id=abc")
+        #expect(client(server: "http://host:8096").webURL(for: item)?.absoluteString == "http://host:8096/web/#/details?id=abc")
     }
 
     @Test func logoAndThumbFallBackToParent() throws {
@@ -161,14 +189,80 @@ import Testing
     @Test(.enabled(if: ProcessInfo.processInfo.environment["IMBUE_FIND"] != nil))
     func findsATypedServer() async throws {
         let start = ContinuousClock.now
-        let found = try await JellyfinClient.findServer(ProcessInfo.processInfo.environment["IMBUE_FIND"]!,
-                                                        device: DeviceIdentity(device: "t", deviceID: "t", version: "0"))
+        let found = try await ServerDiscovery.find(ProcessInfo.processInfo.environment["IMBUE_FIND"]!,
+                                                   device: DeviceIdentity(device: "t", deviceID: "t", version: "0"))
         print("found \(found.info.serverName) at \(found.address) in \(ContinuousClock.now - start)")
     }
 
-    @Test func findsTheDemoServerWithoutAScheme() async throws {
-        guard ProcessInfo.processInfo.environment["IMBUE_SERVER"] != nil else { return }
-        let found = try await JellyfinClient.findServer("demo.jellyfin.org/stable", device: DeviceIdentity(device: "t", deviceID: "t", version: "0"))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["IMBUE_SERVER"] != nil))
+    func findsTheDemoServerWithoutAScheme() async throws {
+        let found = try await ServerDiscovery.find("demo.jellyfin.org/stable", device: DeviceIdentity(device: "t", deviceID: "t", version: "0"))
         #expect(found.address.absoluteString == "https://demo.jellyfin.org/stable")
+    }
+}
+
+@Suite struct ModelTests {
+    static func item(_ data: UserData?, type: Item.Kind = .movie, runtime: TimeInterval? = 100) -> Item {
+        var item = Item(id: "1", name: "n", type: type)
+        item.runTimeTicks = runtime.map(Ticks.ticks)
+        item.userData = data
+        return item
+    }
+
+    @Test func progressAndRemaining() {
+        let started = Self.item(UserData(playbackPositionTicks: Ticks.ticks(25)))
+        #expect(started.playedFraction == 0.25)
+        #expect(started.remaining == 75)
+        #expect(!started.isUnwatched)
+        #expect(Self.item(UserData(playbackPositionTicks: Ticks.ticks(25), playedPercentage: 40)).playedFraction == 0.4)
+        #expect(Self.item(UserData(playbackPositionTicks: Ticks.ticks(25), played: true)).playedFraction == nil)
+        #expect(Self.item(UserData(playbackPositionTicks: Ticks.ticks(25)), runtime: nil).remaining == nil)
+        #expect(Self.item(nil).remaining == nil)
+    }
+
+    @Test func unwatched() {
+        #expect(Self.item(nil).isUnwatched)
+        #expect(!Self.item(UserData(played: true)).isUnwatched)
+        #expect(Self.item(UserData(unplayedItemCount: 3), type: .series).isUnwatched)
+        #expect(!Self.item(UserData(playedPercentage: 30, unplayedItemCount: 3), type: .series).isUnwatched)
+        #expect(!Self.item(nil, type: .boxSet).isUnwatched)
+    }
+
+    @Test func kinds() {
+        #expect(Item.Kind.season.isTV && !Item.Kind.movie.isTV)
+        #expect(Item.Kind.series.hasDetailPage && Item.Kind.trailer.hasDetailPage)
+        #expect(!Item.Kind.boxSet.hasDetailPage && !Item.Kind.collectionFolder.hasDetailPage)
+    }
+}
+
+@Suite struct NegotiationTests {
+    @Test func transcodesOnlyWhatTheCapOrLinkCannotCarry() {
+        #expect(StreamingQuality.original.transcodeCap(bitrate: 80_000_000, link: 1) == nil)
+        #expect(StreamingQuality.capped(megabits: 8).transcodeCap(bitrate: 20_000_000, link: nil) == 8_000_000)
+        #expect(StreamingQuality.capped(megabits: 8).transcodeCap(bitrate: 6_000_000, link: nil) == nil)
+        #expect(StreamingQuality.capped(megabits: 8).transcodeCap(bitrate: 6_500_000, link: nil) == 8_000_000, "inside the headroom")
+        #expect(StreamingQuality.capped(megabits: 8).transcodeCap(bitrate: nil, link: nil) == nil)
+        #expect(StreamingQuality.auto.transcodeCap(bitrate: 20_000_000, link: 10_000_000) == 7_000_000)
+        #expect(StreamingQuality.auto.transcodeCap(bitrate: 20_000_000, link: 100_000_000) == nil)
+        #expect(StreamingQuality.auto.transcodeCap(bitrate: 20_000_000, link: nil) == nil, "an unmeasured link plays the original")
+    }
+
+    @Test func subtitlesOffRewritesTheStreamURL() {
+        let url = URL(string: "https://host/videos/1/master.m3u8?SubtitleStreamIndex=3&SubtitleMethod=Encode&a=1&a=2&ApiKey=t")!
+        #expect(PlaybackPlan.subtitlesOff(url).absoluteString == "https://host/videos/1/master.m3u8?SubtitleStreamIndex=-1&a=1&a=2&ApiKey=t")
+    }
+
+    @Test func subtitleChoiceOnTheWire() {
+        #expect(SubtitleChoice.serverDefault.wireIndex == nil)
+        #expect(SubtitleChoice.off.wireIndex == -1)
+        #expect(SubtitleChoice.stream(4).wireIndex == 4)
+    }
+
+    @Test func profilesAskForTheRightSubtitleMethods() throws {
+        let direct = String(decoding: try JSON.encoder.encode(DeviceProfile(.directPlay)), as: UTF8.self)
+        #expect(direct.contains(#""Method":"Embed""#) && !direct.contains(#""Method":"Encode""#))
+        let transcode = String(decoding: try JSON.encoder.encode(DeviceProfile(.transcode(maxBitrate: 5))), as: UTF8.self)
+        #expect(transcode.contains(#""Method":"Encode""#) && !transcode.contains(#""Method":"Embed""#))
+        #expect(transcode.contains(#""MaxStreamingBitrate":5"#))
     }
 }

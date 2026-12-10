@@ -27,6 +27,13 @@ import Testing
         #expect(index.search(query).first?.id == id, "\(query) -> \(index.search(query).map(\.name))")
     }
 
+    @Test func editDistanceCopesWithEmptyWords() {
+        #expect(SearchIndex.editDistance("", "", limit: 1) == 0)
+        #expect(SearchIndex.editDistance("a", "", limit: 1) == 1)
+        #expect(SearchIndex.editDistance("", "ab", limit: 1) == nil)
+        #expect(SearchIndex.editDistance("capatin", "captain", limit: 1) == 1)
+    }
+
     @Test func requiresEveryWord() {
         #expect(index.search("marvel enigma").isEmpty)
         #expect(index.search("").isEmpty)

@@ -11,11 +11,9 @@ import UIKit
 @Observable
 final class AppModel {
     private(set) var client: JellyfinClient?
-    private(set) var playbackError: String?
-    /// Bumped when playback ends so browse screens refetch watch state.
+    /// Bumped when watch state changes (a played or favorite flag, a playback session) so browse screens refetch.
     var libraryRevision = 0
     let player: Player
-    @ObservationIgnored private var playTask: Task<Void, Never>?
     var settings = PlayerSettings.load() {
         didSet { settings.save() }
     }
@@ -26,13 +24,13 @@ final class AppModel {
         } catch {
             fatalError("AetherEngine failed to start: \(error)")
         }
+        player.onSessionEnded = { [weak self] in self?.libraryRevision += 1 }
         client = Keychain.session.map { JellyfinClient(session: $0) }
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
     }
 
-    func signIn(server: URL, username: String, password: String) async throws {
-        let session = try await JellyfinClient.login(server: server, username: username,
-                                                     password: password, device: Self.device)
+    func signIn(to server: DiscoveredServer, username: String, password: String) async throws {
+        let session = try await JellyfinClient.login(to: server, username: username, password: password, device: Self.device)
         Keychain.session = session
         client = JellyfinClient(session: session)
         recentServers = [session.server.absoluteString] + recentServers.filter { $0 != session.server.absoluteString }.prefix(4)
@@ -45,59 +43,32 @@ final class AppModel {
     }
 
     func signOut() {
-        player.stop()
+        stopPlayback()
         let old = client
         Task { await old?.logout() }
         Keychain.session = nil
         client = nil
     }
 
-    /// Marks an item watched or unwatched on the server, then refreshes browse screens.
-    func setPlayed(_ played: Bool, for id: Item.ID) async throws {
+    /// Sets a played or favorite flag on the server, then refreshes browse screens.
+    func set(_ flag: UserFlag, _ on: Bool, for id: Item.ID) async throws {
         guard let client else { return }
-        try await client.setPlayed(played, item: id)
+        try await client.set(flag, on, item: id)
         libraryRevision += 1
     }
 
-    func setFavorite(_ favorite: Bool, for id: Item.ID) async throws {
-        guard let client else { return }
-        try await client.setFavorite(favorite, item: id)
-        libraryRevision += 1
-    }
-
-    /// Fetches a fresh plan (so resume points and streams are current) and starts playback.
-    /// `from` overrides the server's resume point; pass 0 to start over. A newer request cancels an older one.
+    /// Starts an item, replacing whatever plays. `from` overrides the server's resume point; pass 0 to start over.
     func play(_ item: Item, from start: TimeInterval? = nil) {
         guard let client else { return }
-        playTask?.cancel()
-        // The player screen goes up on the tap; negotiating with the server happens behind its spinner.
-        isStartingPlayback = true
-        playTask = Task {
-            EngineLog.emit("[imbue] play requested: \(item.name)", category: .engine)
-            defer { if !Task.isCancelled { isStartingPlayback = false } }
-            do {
-                let plan = try await client.playbackPlan(for: item, quality: settings.streamingQuality, startPosition: start)
-                try Task.checkCancellation()
-                try await player.play(plan, reportingTo: client, settings: settings)
-            } catch {
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
-                player.stop()
-                playbackError = error.localizedDescription
-            }
-        }
+        player.play(item, from: start, client: client, settings: settings)
     }
 
-    private(set) var isStartingPlayback = false
-
-    /// Ends playback, including one still negotiating with the server.
     func stopPlayback() {
-        playTask?.cancel()
-        isStartingPlayback = false
         player.stop()
     }
 
     var playbackErrorBinding: Binding<Bool> {
-        Binding { self.playbackError != nil } set: { if !$0 { self.playbackError = nil } }
+        Binding { self.player.error != nil } set: { if !$0 { self.player.dismissError() } }
     }
 
     static let device: DeviceIdentity = {

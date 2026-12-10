@@ -26,5 +26,6 @@ let package = Package(
             ]
         ),
         .testTarget(name: "ServerKitTests", dependencies: ["ServerKit"]),
+        .testTarget(name: "PlayerKitTests", dependencies: ["PlayerKit", "ServerKit"]),
     ]
 )

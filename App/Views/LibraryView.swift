@@ -20,8 +20,8 @@ struct LibraryView: View {
 
     private var types: [Item.Kind] {
         switch parent.collectionType {
-        case "movies": [.movie]
-        case "tvshows": [.series]
+        case .movies: [.movie]
+        case .tvShows: [.series]
         default: []
         }
     }
