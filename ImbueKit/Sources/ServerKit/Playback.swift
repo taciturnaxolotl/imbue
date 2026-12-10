@@ -155,7 +155,14 @@ extension JellyfinClient {
             guard stream.deliveryMethod == "External", let url = stream.deliveryURL.flatMap(transport.resolve) else { return nil }
             return SidecarSubtitle(streamIndex: stream.index, url: url, name: stream.label, language: stream.language)
         }
-        let transcodeURL = delivery == .directPlay ? nil : source.transcodingURL.flatMap(transport.absolute)
+        var transcodeURL = delivery == .directPlay ? nil : source.transcodingURL.flatMap(transport.absolute)
+        // PlaybackInfo ignores -1 and falls back to the default subtitle; the stream url is what ffmpeg obeys.
+        if subtitleStreamIndex == -1, let url = transcodeURL, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.queryItems = parts.queryItems?
+                .filter { $0.name != "SubtitleMethod" }
+                .map { $0.name == "SubtitleStreamIndex" ? URLQueryItem(name: $0.name, value: "-1") : $0 }
+            transcodeURL = parts.url
+        }
         let audio = source.streams(.audio)
         let subtitleIndex = subtitleStreamIndex ?? source.defaultSubtitleStreamIndex
 
@@ -171,7 +178,7 @@ extension JellyfinClient {
             startPosition: startPosition ?? item.userData?.resumePosition,
             sidecarSubtitles: sidecars,
             audioStream: audio.first { $0.index == (audioStreamIndex ?? source.defaultAudioStreamIndex) } ?? audio.first,
-            subtitleStream: source.streams(.subtitle).first { $0.index == subtitleIndex }
+            subtitleStream: subtitleStreamIndex == -1 ? nil : source.streams(.subtitle).first { $0.index == subtitleIndex }
         )
     }
 
