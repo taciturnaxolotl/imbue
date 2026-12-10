@@ -1,0 +1,138 @@
+import Foundation
+
+/// Who is talking to the server. Jellyfin keys sessions on `deviceID`, so it must be stable per install.
+public struct DeviceIdentity: Codable, Sendable, Hashable {
+    public var client: String
+    public var device: String
+    public var deviceID: String
+    public var version: String
+
+    public init(client: String = "imbue", device: String, deviceID: String, version: String) {
+        self.client = client
+        self.device = device
+        self.deviceID = deviceID
+        self.version = version
+    }
+
+    func authorization(token: String?) -> String {
+        var fields = [("Client", client), ("Device", device), ("DeviceId", deviceID), ("Version", version)]
+        if let token { fields.append(("Token", token)) }
+        return "MediaBrowser " + fields.map { "\($0)=\"\($1.replacingOccurrences(of: "\"", with: ""))\"" }.joined(separator: ", ")
+    }
+}
+
+/// A signed-in user on one server. Everything needed to rebuild a client after relaunch.
+public struct Session: Codable, Sendable, Hashable {
+    public let server: URL
+    public let serverName: String
+    public let user: User
+    public let accessToken: String
+    public let device: DeviceIdentity
+}
+
+public enum JellyfinError: Error, Sendable, LocalizedError {
+    case invalidServerAddress(String)
+    case http(status: Int, body: String)
+    case notDirectPlayable(reason: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidServerAddress(let address): "\"\(address)\" isn't a server address."
+        case .http(401, _): "The server rejected the sign-in."
+        case .http(let status, let body): "The server answered \(status). \(body.prefix(200))"
+        case .notDirectPlayable(let reason): "The server won't direct play this file (\(reason))."
+        }
+    }
+}
+
+/// The HTTP layer: one place that builds requests, signs them and decodes Jellyfin's PascalCase JSON.
+struct Transport: Sendable {
+    let server: URL
+    let device: DeviceIdentity
+    let token: String?
+    let urlSession: URLSession
+
+    var headers: [String: String] { ["Authorization": device.authorization(token: token)] }
+
+    func url(_ path: String, _ query: [String: String?] = [:]) -> URL {
+        var components = URLComponents(url: server.appending(path: path), resolvingAgainstBaseURL: false)!
+        let items = query.compactMap { key, value in value.map { URLQueryItem(name: key, value: $0) } }
+        components.queryItems = items.isEmpty ? nil : items.sorted { $0.name < $1.name }
+        return components.url!
+    }
+
+    @discardableResult
+    func send(_ method: String, _ path: String, query: [String: String?] = [:], body: (any Encodable)? = nil) async throws -> Data {
+        var request = URLRequest(url: url(path, query))
+        request.httpMethod = method
+        headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSON.encoder.encode(body)
+        }
+        let (data, response) = try await urlSession.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw JellyfinError.http(status: status, body: String(decoding: data, as: UTF8.self))
+        }
+        return data
+    }
+
+    func get<T: Decodable>(_ path: String, query: [String: String?] = [:], as: T.Type = T.self) async throws -> T {
+        try JSON.decoder.decode(T.self, from: try await send("GET", path, query: query))
+    }
+
+    func post<T: Decodable>(_ path: String, query: [String: String?] = [:], body: some Encodable, as: T.Type = T.self) async throws -> T {
+        try JSON.decoder.decode(T.self, from: try await send("POST", path, query: query, body: body))
+    }
+}
+
+enum JSON {
+    /// Jellyfin keys are PascalCase; Swift properties are the same words in camelCase.
+    static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .custom { path in
+            let key = path.last!.stringValue
+            return AnyKey(key.prefix(1).lowercased() + key.dropFirst())
+        }
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let string = try decoder.singleValueContainer().decode(String.self)
+            // Jellyfin writes seven fractional digits, which Foundation's ISO 8601 parsers refuse.
+            guard let date = try? Date(String(string.prefix(19)) + "Z", strategy: .iso8601) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "bad date \(string)"))
+            }
+            return date
+        }
+        return decoder
+    }()
+
+    static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .custom { path in
+            let key = path.last!.stringValue
+            return AnyKey(key.prefix(1).uppercased() + key.dropFirst())
+        }
+        return encoder
+    }()
+
+    struct AnyKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(_ string: String) { stringValue = string }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+}
+
+extension URL {
+    /// Accepts what people type: `prattle:8096`, `jf.example.com/`, `https://host/base`.
+    public static func jellyfinServer(_ input: String) throws -> URL {
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") { text.removeLast() }
+        if !text.contains("://") { text = "http://" + text }
+        guard let url = URL(string: text), let scheme = url.scheme, ["http", "https"].contains(scheme), url.host() != nil else {
+            throw JellyfinError.invalidServerAddress(input)
+        }
+        return url
+    }
+}

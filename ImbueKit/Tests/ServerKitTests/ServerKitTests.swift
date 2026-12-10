@@ -1,0 +1,105 @@
+import Foundation
+import Testing
+@testable import ServerKit
+
+@Suite struct ServerAddressTests {
+    @Test(arguments: [
+        ("prattle:8096", "http://prattle:8096"),
+        ("https://jf.example.com/", "https://jf.example.com"),
+        ("  demo.jellyfin.org/stable/ ", "http://demo.jellyfin.org/stable"),
+    ])
+    func normalises(input: String, expected: String) throws {
+        #expect(try URL.jellyfinServer(input).absoluteString == expected)
+    }
+
+    @Test func rejectsGarbage() {
+        #expect(throws: JellyfinError.self) { try URL.jellyfinServer("ftp://nope") }
+        #expect(throws: JellyfinError.self) { try URL.jellyfinServer("") }
+    }
+}
+
+@Suite struct TransportTests {
+    let device = DeviceIdentity(device: "Test \"Phone\"", deviceID: "abc", version: "1.0")
+
+    @Test func authorizationHeader() {
+        #expect(device.authorization(token: "t0k") ==
+            #"MediaBrowser Client="imbue", Device="Test Phone", DeviceId="abc", Version="1.0", Token="t0k""#)
+    }
+
+    @Test func urlKeepsBasePathAndDropsNilQuery() {
+        let transport = Transport(server: URL(string: "https://host/base")!, device: device, token: nil, urlSession: .shared)
+        let url = transport.url("Items/1", ["b": "2", "a": nil, "c": "x y"])
+        #expect(url.absoluteString == "https://host/base/Items/1?b=2&c=x%20y")
+    }
+
+    @Test func encodesPascalCase() throws {
+        struct Body: Encodable { let itemId = "1"; let positionTicks: Int64 = 5 }
+        let json = String(decoding: try JSON.encoder.encode(Body()), as: UTF8.self)
+        #expect(json.contains(#""ItemId":"1""#))
+        #expect(json.contains(#""PositionTicks":5"#))
+    }
+}
+
+@Suite struct DecodingTests {
+    static let episode = #"""
+    {
+      "Name": "Pilot", "Id": "ep1", "Type": "Episode", "IndexNumber": 1, "ParentIndexNumber": 2,
+      "SeriesId": "show", "SeriesPrimaryImageTag": "stag", "RunTimeTicks": 26000000000,
+      "PremiereDate": "2009-12-17T00:00:00.0000000Z",
+      "UserData": { "PlaybackPositionTicks": 600000000, "Played": false, "IsFavorite": true },
+      "ImageTags": {}, "SomethingNew": [1, 2, 3],
+      "MediaSources": [{
+        "Id": "ms1", "Container": "mkv", "DefaultAudioStreamIndex": 2, "DefaultSubtitleStreamIndex": 0,
+        "MediaStreams": [
+          { "Index": 0, "Type": "Subtitle", "IsExternal": true, "Codec": "srt", "DeliveryUrl": "/Videos/ep1/ms1/Subtitles/0/0/Stream.srt" },
+          { "Index": 1, "Type": "Video", "Codec": "hevc", "VideoRangeType": "DOVIWithHDR10" },
+          { "Index": 2, "Type": "Audio", "Codec": "eac3", "Language": "eng", "Channels": 6 },
+          { "Index": 3, "Type": "Subtitle", "Codec": "PGSSUB", "Language": "eng" },
+          { "Index": 4, "Type": "Lyric" }
+        ]
+      }]
+    }
+    """#
+
+    @Test func decodesEpisode() throws {
+        let item = try JSON.decoder.decode(Item.self, from: Data(Self.episode.utf8))
+        #expect(item.type == .episode)
+        #expect(item.episodeLabel == "S2:E1")
+        #expect(item.runtime == 2600)
+        #expect(item.userData?.resumePosition == 60)
+        #expect(item.premiereDate != nil)
+        #expect(item.mediaSources?.first?.streams.last?.type == .other)
+    }
+
+    @Test func mapsJellyfinIndexToContainerIndex() throws {
+        let item = try JSON.decoder.decode(Item.self, from: Data(Self.episode.utf8))
+        let plan = PlaybackPlan(item: item, mediaSource: item.mediaSources![0], streamURL: URL(string: "http://x")!,
+                                headers: [:], playSessionID: nil, startPosition: nil, sidecarSubtitles: [])
+        #expect(plan.containerIndex(of: 1) == 0)
+        #expect(plan.containerIndex(of: 2) == 1)
+        #expect(plan.containerIndex(of: 3) == 2)
+        #expect(plan.containerIndex(of: 0) == nil)
+        #expect(plan.defaultAudioStream?.codec == "eac3")
+        #expect(plan.defaultSubtitleStream?.isExternal == true)
+    }
+
+    @Test func imageURLFallsBackToSeriesPoster() throws {
+        let item = try JSON.decoder.decode(Item.self, from: Data(Self.episode.utf8))
+        let url = client(server: "https://host/jf").imageURL(item, maxWidth: 300)
+        #expect(url?.absoluteString == "https://host/jf/Items/show/Images/Primary?maxWidth=300&quality=90&tag=stag")
+    }
+
+    @Test(arguments: [
+        ("https://host/jf", "/jf/Videos/1/Stream.srt?a=b", "https://host/jf/Videos/1/Stream.srt?a=b"),
+        ("https://host/jf", "/Videos/1/Stream.srt", "https://host/jf/Videos/1/Stream.srt"),
+        ("http://host:8096", "/Videos/1/Stream.srt", "http://host:8096/Videos/1/Stream.srt"),
+    ])
+    func absoluteDeliveryURL(server: String, path: String, expected: String) {
+        #expect(client(server: server).absoluteURL(path)?.absoluteString == expected)
+    }
+
+    func client(server: String) -> JellyfinClient {
+        JellyfinClient(session: Session(server: URL(string: server)!, serverName: "s", user: User(id: "u", name: "n"),
+                                        accessToken: "t", device: DeviceIdentity(device: "d", deviceID: "i", version: "1")))
+    }
+}
