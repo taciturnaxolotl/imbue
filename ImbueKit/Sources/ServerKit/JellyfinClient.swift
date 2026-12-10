@@ -109,13 +109,17 @@ public struct JellyfinClient: Sendable {
         try await list("UserItems/Resume", ["limit": String(limit), "mediaTypes": "Video"])
     }
 
-    public func nextUp(limit: Int = 20) async throws -> [Item] {
-        try await list("Shows/NextUp", ["limit": String(limit)])
+    public func nextUp(seriesID: Item.ID? = nil, limit: Int = 20) async throws -> [Item] {
+        try await list("Shows/NextUp", ["limit": String(limit), "seriesId": seriesID])
     }
 
     /// Unlike the other lists, `Items/Latest` answers with a bare array.
     public func latest(in parentID: String, limit: Int = 20) async throws -> [Item] {
         try await get("Items/Latest", ["parentId": parentID, "limit": String(limit)])
+    }
+
+    public func favorites(limit: Int = 100) async throws -> [Item] {
+        try await items(ItemQuery(types: [.movie, .series, .episode], recursive: true, favoritesOnly: true, limit: limit)).items
     }
 
     public func item(_ id: Item.ID) async throws -> Item {
@@ -150,6 +154,11 @@ public struct JellyfinClient: Sendable {
                 ?? zip(item.parentBackdropItemID, item.parentBackdropImageTags?.first)
         case .primary where item.type == .episode && item.imageTags?["Primary"] == nil:
             zip(item.seriesID, item.seriesPrimaryImageTag)
+        case .logo:
+            item.imageTags?["Logo"].map { (item.id, $0) } ?? zip(item.parentLogoItemID, item.parentLogoImageTag)
+        case .thumb:
+            item.imageTags?["Thumb"].map { (item.id, $0) } ?? zip(item.parentThumbItemID, item.parentThumbImageTag)
+                ?? zip(item.seriesID, item.seriesThumbImageTag)
         default:
             item.imageTags?[kind.rawValue].map { (item.id, $0) }
         }

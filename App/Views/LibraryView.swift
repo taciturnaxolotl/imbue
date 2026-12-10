@@ -1,14 +1,22 @@
 import ServerKit
 import SwiftUI
 
-/// A paged grid of a library, collection or folder.
+/// A paged poster grid of a library, collection or folder.
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
     let parent: Item
     @State private var items: [Item] = []
     @State private var total: Int?
     @State private var sort: ItemQuery.Sort = .name
+    @State private var loadedSort: ItemQuery.Sort?
     @State private var error: String?
+
+    private let pageSize = 60
+
+    private struct PageKey: Hashable {
+        let sort: ItemQuery.Sort
+        let count: Int
+    }
 
     private var types: [Item.Kind] {
         switch parent.collectionType {
@@ -18,18 +26,30 @@ struct LibraryView: View {
         }
     }
 
+    private var hasMore: Bool { total.map { items.count < $0 } ?? true }
+
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: posterWidth), spacing: 16, alignment: .top)], spacing: 20) {
-                ForEach(items) { item in
-                    ItemCard(item: item).onAppear { if item.id == items.last?.id { Task { await loadMore() } } }
+            LazyVStack(spacing: 0) {
+                LazyVGrid(columns: gridColumns(.poster), spacing: 20) {
+                    ForEach(items) { item in
+                        PosterCard(item: item, width: nil)
+                    }
                 }
-            }
-            .padding()
-            if let error {
-                Text(error).foregroundStyle(.secondary).padding()
-            } else if total == nil || items.count < (total ?? 0) {
-                ProgressView().padding()
+                .padding(.horizontal, screenPadding)
+                .padding(.vertical, 12)
+                if let error {
+                    VStack(spacing: 8) {
+                        Text(error).foregroundStyle(.secondary)
+                        Button("Try Again") { self.error = nil }
+                    }
+                    .padding()
+                } else if hasMore {
+                    // Lazily created as the grid runs out, which pulls the next page.
+                    ProgressView()
+                        .padding()
+                        .task(id: PageKey(sort: sort, count: items.count)) { await loadNextPage() }
+                }
             }
         }
         .overlay {
@@ -40,61 +60,53 @@ struct LibraryView: View {
             Menu {
                 Picker("Sort", selection: $sort) {
                     Text("Name").tag(ItemQuery.Sort.name)
-                    Text("Date added").tag(ItemQuery.Sort.dateAdded)
-                    Text("Release date").tag(ItemQuery.Sort.premiereDate)
+                    Text("Date Added").tag(ItemQuery.Sort.dateAdded)
+                    Text("Release Date").tag(ItemQuery.Sort.premiereDate)
                     Text("Rating").tag(ItemQuery.Sort.rating)
                 }
             } label: {
                 Label("Sort", systemImage: "arrow.up.arrow.down")
             }
         }
-        .task(id: [sort.rawValue, String(model.libraryRevision)]) {
+        .onChange(of: sort) {
             items = []
             total = nil
-            await loadMore()
+            error = nil
         }
+        .task(id: model.libraryRevision) { await refreshLoaded() }
+        .imbueScreen()
     }
 
-    private func loadMore() async {
-        guard let client = model.client, total.map({ items.count < $0 }) ?? items.isEmpty else { return }
-        let query = ItemQuery(parentID: parent.id, types: types, recursive: !types.isEmpty, sort: sort,
-                              descending: sort != .name, startIndex: items.count, limit: 60)
+    private func query(start: Int, limit: Int) -> ItemQuery {
+        ItemQuery(parentID: parent.id, types: types, recursive: !types.isEmpty, sort: sort,
+                  descending: sort != .name, startIndex: start, limit: limit)
+    }
+
+    /// Appends the page after what's loaded, dropping it if the sort or list changed while it was in flight.
+    private func loadNextPage() async {
+        guard let client = model.client, hasMore, error == nil else { return }
+        let sort = sort
+        let start = items.count
         do {
-            let page = try await client.items(query)
-            guard page.startIndex ?? query.startIndex == items.count else { return }
+            let page = try await client.items(query(start: start, limit: pageSize))
+            guard !Task.isCancelled, sort == self.sort, start == items.count else { return }
             items += page.items
             total = page.totalRecordCount
-            error = nil
-        } catch is CancellationError {
+            loadedSort = sort
         } catch {
+            guard !Task.isCancelled, sort == self.sort else { return }
             self.error = error.localizedDescription
         }
     }
-}
 
-struct SearchView: View {
-    @Environment(AppModel.self) private var model
-    @State private var query = ""
-    @State private var results: [Item] = []
-
-    var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: posterWidth), spacing: 16, alignment: .top)], spacing: 20) {
-                ForEach(results) { ItemCard(item: $0) }
-            }
-            .padding()
-        }
-        .overlay {
-            if !query.isEmpty && results.isEmpty { ContentUnavailableView.search(text: query) }
-        }
-        .searchable(text: $query)
-        .task(id: query) {
-            guard let client = model.client, !query.isEmpty else { return results = [] }
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled, let found = try? await client.search(query) else { return }
-            results = found
-        }
-        .navigationTitle("Search")
-        .itemDestinations()
+    /// Refetches what's already on screen in one request so watch state updates without losing the scroll position.
+    private func refreshLoaded() async {
+        guard let client = model.client, !items.isEmpty, loadedSort == sort else { return }
+        let sort = sort
+        let count = items.count
+        guard let page = try? await client.items(query(start: 0, limit: count)),
+              !Task.isCancelled, sort == self.sort, count == items.count else { return }
+        items = page.items
+        total = page.totalRecordCount
     }
 }

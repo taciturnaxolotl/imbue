@@ -1,4 +1,5 @@
 import PlayerKit
+import ServerKit
 import SwiftUI
 
 struct SettingsView: View {
@@ -13,6 +14,17 @@ struct SettingsView: View {
                     LabeledContent("User", value: session.user.name)
                     Button("Sign out", role: .destructive) { model.signOut() }
                 }
+            }
+            Section {
+                Picker("Streaming quality", selection: $model.settings.streamingQuality) {
+                    Text("Auto").tag(StreamingQuality.auto)
+                    Text("Original").tag(StreamingQuality.original)
+                    ForEach([40, 20, 10, 4, 2], id: \.self) { Text("\($0) Mb/s").tag(StreamingQuality.capped(megabits: $0)) }
+                }
+            } header: {
+                Text("Network")
+            } footer: {
+                Text("Auto plays the original file when your connection can carry it, and asks the server for a smaller version when it can't. A cap always transcodes files above it.")
             }
             Section {
                 Toggle("Lossless surround", isOn: $model.settings.losslessAudio)
@@ -44,6 +56,7 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+        .imbueScreen()
     }
 }
 
@@ -74,5 +87,6 @@ private struct Acknowledgements: View {
             }
         }
         .navigationTitle("Acknowledgements")
+        .imbueScreen()
     }
 }

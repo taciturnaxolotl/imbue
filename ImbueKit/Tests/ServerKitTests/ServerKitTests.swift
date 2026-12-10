@@ -90,8 +90,9 @@ import Testing
 
     @Test func mapsJellyfinIndexToContainerIndex() throws {
         let item = try JSON.decoder.decode(Item.self, from: Data(Self.episode.utf8))
-        let plan = PlaybackPlan(item: item, mediaSource: item.mediaSources![0], streamURL: URL(string: "http://x")!,
-                                headers: [:], playSessionID: nil, startPosition: nil, sidecarSubtitles: [])
+        let plan = PlaybackPlan(item: item, mediaSource: item.mediaSources![0], method: .directPlay,
+                                streamURL: URL(string: "http://x")!, headers: [:], playSessionID: nil, startPosition: nil,
+                                sidecarSubtitles: [], maxBitrate: nil, audioStreamIndex: nil, subtitleStreamIndex: nil)
         #expect(plan.containerIndex(of: 1) == 0)
         #expect(plan.containerIndex(of: 2) == 1)
         #expect(plan.containerIndex(of: 3) == 2)
@@ -108,6 +109,17 @@ import Testing
         #expect(url?.absoluteString == "https://host/jf/Items/show/Images/Primary?maxWidth=300&quality=90&tag=stag")
         #expect(client(server: "https://host/jf").imageURL(item, kind: .thumb, maxWidth: 300)?.absoluteString
             == "https://host/jf/Items/ep1/Images/Thumb?maxWidth=300&quality=90&tag=ttag")
+    }
+
+    @Test func logoAndThumbFallBackToParent() throws {
+        let json = #"{ "Name": "Pilot", "Id": "ep1", "Type": "Episode", "SeriesId": "show", "CriticRating": 87,"#
+            + #" "ParentLogoItemId": "show", "ParentLogoImageTag": "ltag", "SeriesThumbImageTag": "sthumb" }"#
+        let item = try JSON.decoder.decode(Item.self, from: Data(json.utf8))
+        #expect(item.criticRating == 87)
+        #expect(client(server: "https://host").imageURL(item, kind: .logo, maxWidth: 300)?.absoluteString
+            == "https://host/Items/show/Images/Logo?maxWidth=300&quality=90&tag=ltag")
+        #expect(client(server: "https://host").imageURL(item, kind: .thumb, maxWidth: 300)?.absoluteString
+            == "https://host/Items/show/Images/Thumb?maxWidth=300&quality=90&tag=sthumb")
     }
 
     func client(server: String) -> JellyfinClient {

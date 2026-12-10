@@ -5,208 +5,137 @@ struct ItemDetailView: View {
     @Environment(AppModel.self) private var model
     let item: Item
 
+    struct Detail: Sendable {
+        var item: Item
+        /// For a series, the episode the Play button starts.
+        var nextEpisode: Item?
+    }
+
     var body: some View {
         if let client = model.client {
-            Loader { try await client.item(item.id) } content: { detail in
-                DetailContent(item: detail)
+            Loader(refreshKey: model.libraryRevision) {
+                try await Self.load(item, client)
+            } content: { detail in
+                DetailContent(detail: detail)
             }
-            .id(model.libraryRevision)
-            .navigationTitle(item.seriesName ?? item.name)
+            .imbueScreen()
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             #endif
         }
+    }
+
+    private static func load(_ item: Item, _ client: JellyfinClient) async throws -> Detail {
+        async let full = client.item(item.id)
+        guard item.type == .series else { return Detail(item: try await full) }
+        var next = try? await client.nextUp(seriesID: item.id, limit: 1).first
+        if next == nil, let season = try? await client.seasons(of: item.id).first {
+            next = try? await client.episodes(of: item.id, season: season.id).first
+        }
+        return Detail(item: try await full, nextEpisode: next)
     }
 }
 
 private struct DetailContent: View {
     @Environment(AppModel.self) private var model
-    @State var item: Item
+    @Environment(\.openURL) private var openURL
+    let detail: ItemDetailView.Detail
+    @State private var item: Item
+    @State private var overscroll: CGFloat = 0
+
+    init(detail: ItemDetailView.Detail) {
+        self.detail = detail
+        _item = State(initialValue: detail.item)
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                VStack(alignment: .leading, spacing: 14) {
-                    if item.type == .episode, let label = item.episodeLabel {
-                        Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                DetailHeader(item: item, stretch: overscroll)
+                VStack(spacing: 18) {
+                    MetadataRow(item: item)
+                    if let genres = item.genres, !genres.isEmpty {
+                        Text(genres.prefix(4).joined(separator: ", "))
+                            .font(.subheadline).foregroundStyle(Color.imbueSecondary)
+                            .multilineTextAlignment(.center)
                     }
-                    Text(item.name).font(.largeTitle.bold())
-                    facts
-                    if item.type.isPlayable { actions }
-                    if let tagline = item.taglines?.first { Text(tagline).font(.headline).italic() }
-                    if let overview = item.overview { Text(overview).font(.body).foregroundStyle(.secondary) }
-                    if let source = item.mediaSources?.first { MediaInfo(source: source) }
+                    if let target = playTarget { PlayButton(item: target, label: playLabel(target)) }
+                    ActionRow(item: $item, trailer: trailerURL)
+                    if let overview = item.overview, !overview.isEmpty { ExpandableText(text: overview) }
+                    RatingsRow(item: item)
                 }
-                .padding(.horizontal)
+                .padding(.horizontal, screenPadding + 8)
+                .padding(.top, 4)
+                .frame(maxWidth: 900)
+
                 switch item.type {
-                case .series: SeasonsAndEpisodes(series: item)
-                case .season: Episodes(seriesID: item.seriesID ?? "", seasonID: item.id)
-                default: EmptyView()
+                case .series:
+                    SeasonsAndEpisodes(series: item, initialSeasonID: detail.nextEpisode?.seasonID).padding(.top, 28)
+                case .season:
+                    EpisodeList(seriesID: item.seriesID ?? "", seasonID: item.id).padding(.top, 28)
+                default:
+                    EmptyView()
                 }
+                if let source = item.mediaSources?.first { MediaInfo(source: source).padding(.top, 28) }
             }
-            .padding(.bottom)
+            .padding(.bottom, 40)
         }
         .ignoresSafeArea(edges: .top)
+        .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, new in
+            overscroll = new
+        }
+        .onChange(of: detail.item) { _, fresh in item = fresh }
+        #if os(iOS)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { menu }
+        }
+        #endif
     }
 
-    private var header: some View {
-        ItemImage(item: item, kind: .backdrop, width: 1280)
-            .frame(maxWidth: .infinity)
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .clipped()
-            .overlay(alignment: .bottom) {
-                LinearGradient(colors: [.clear, Color.black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+    private var playTarget: Item? {
+        if item.type.isPlayable { return item }
+        return item.type == .series ? detail.nextEpisode : nil
+    }
+
+    private func playLabel(_ target: Item) -> String {
+        let prefix = target.userData?.resumePosition.map { "Resume \(formatClock($0))" } ?? "Play"
+        guard target.id != item.id, let label = target.episodeLabel else { return prefix }
+        return target.userData?.resumePosition == nil ? "Play \(label)" : "Resume \(label)"
+    }
+
+    private var trailerURL: URL? {
+        #if os(tvOS)
+        nil
+        #else
+        item.remoteTrailers?.lazy.compactMap { $0.url.flatMap(URL.init(string:)) }.first
+        #endif
+    }
+
+    #if os(iOS)
+    private var menu: some View {
+        Menu {
+            let played = item.userData?.played == true
+            let favorite = item.userData?.isFavorite == true
+            Button(played ? "Mark as Unwatched" : "Mark as Watched", systemImage: played ? "eye.slash" : "eye") {
+                UserDataToggle.toggle(.played, on: $item, client: model.client)
             }
-    }
-
-    private var facts: some View {
-        HStack(spacing: 10) {
-            if let year = item.productionYear { Text(String(year)) }
-            if let runtime = item.runtime { Text(formatRuntime(runtime)) }
-            if let rating = item.officialRating { Text(rating).padding(.horizontal, 4).overlay(RoundedRectangle(cornerRadius: 3).stroke()) }
-            if let score = item.communityRating { Label(String(format: "%.1f", score), systemImage: "star.fill") }
-            if let genres = item.genres, !genres.isEmpty { Text(genres.prefix(3).joined(separator: ", ")) }
-        }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-    }
-
-    private var actions: some View {
-        HStack(spacing: 12) {
-            if let resume = item.userData?.resumePosition {
-                Button { model.play(item) } label: {
-                    Label("Resume \(formatTime(resume))", systemImage: "play.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                Button { model.play(item, from: 0) } label: {
-                    Label("Restart", systemImage: "arrow.counterclockwise")
-                }
-                .buttonStyle(.bordered)
-            } else {
-                Button { model.play(item) } label: { Label("Play", systemImage: "play.fill") }
-                    .buttonStyle(.borderedProminent)
+            Button(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "heart.slash" : "heart") {
+                UserDataToggle.toggle(.favorite, on: $item, client: model.client)
             }
-            UserDataButtons(item: $item)
-        }
-    }
-}
-
-/// Played and favourite toggles, updated optimistically and rolled back if the server refuses.
-struct UserDataButtons: View {
-    @Environment(AppModel.self) private var model
-    @Binding var item: Item
-
-    var body: some View {
-        let played = item.userData?.played == true
-        let favorite = item.userData?.isFavorite == true
-        Button { toggle(\.played, played) { try await $0.setPlayed(!played, item: item.id) } } label: {
-            Label(played ? "Unwatch" : "Watched", systemImage: played ? "checkmark.circle.fill" : "checkmark.circle")
-        }
-        .buttonStyle(.bordered)
-        Button { toggle(\.isFavorite, favorite) { try await $0.setFavorite(!favorite, item: item.id) } } label: {
-            Label("Favorite", systemImage: favorite ? "heart.fill" : "heart")
-        }
-        .buttonStyle(.bordered)
-    }
-
-    private func toggle(_ field: WritableKeyPath<UserData, Bool?>, _ current: Bool, _ send: @escaping (JellyfinClient) async throws -> Void) {
-        guard let client = model.client else { return }
-        item.userData = item.userData ?? UserData()
-        item.userData![keyPath: field] = !current
-        Task {
-            do { try await send(client) } catch { item.userData![keyPath: field] = current }
-        }
-    }
-}
-
-private struct MediaInfo: View {
-    let source: MediaSource
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach([MediaStream.Kind.video, .audio, .subtitle], id: \.self) { kind in
-                let streams = source.streams(kind)
-                if !streams.isEmpty {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(kind.rawValue).bold().frame(width: 80, alignment: .leading)
-                        Text(streams.prefix(4).map(\.label).joined(separator: " · ") + (streams.count > 4 ? " +\(streams.count - 4)" : ""))
-                            .lineLimit(2)
-                    }
-                }
+            if item.type.isPlayable, item.userData?.resumePosition != nil {
+                Button("Play from Beginning", systemImage: "arrow.counterclockwise") { model.play(item, from: 0) }
             }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-}
-
-private struct SeasonsAndEpisodes: View {
-    @Environment(AppModel.self) private var model
-    let series: Item
-    @State private var selected: Item?
-
-    var body: some View {
-        if let client = model.client {
-            Loader { try await client.seasons(of: series.id) } content: { seasons in
-                VStack(alignment: .leading) {
-                    Picker("Season", selection: $selected) {
-                        ForEach(seasons) { Text($0.name).tag(Optional($0)) }
-                    }
-                    .pickerStyle(.menu)
-                    .padding(.horizontal)
-                    if let season = selected ?? seasons.first {
-                        Episodes(seriesID: series.id, seasonID: season.id).id(season.id)
-                    }
-                }
-                .onAppear {
-                    selected = selected ?? seasons.first { $0.userData?.played != true } ?? seasons.first
-                }
+            if let trailerURL {
+                Button("Watch Trailer", systemImage: "film") { openURL(trailerURL) }
             }
-        }
-    }
-}
-
-private struct Episodes: View {
-    @Environment(AppModel.self) private var model
-    let seriesID: String
-    let seasonID: String
-
-    var body: some View {
-        if let client = model.client {
-            Loader { try await client.episodes(of: seriesID, season: seasonID) } content: { episodes in
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(episodes) { EpisodeRow(episode: $0) }
-                }
-                .padding(.horizontal)
+            if let server = model.client?.session.server,
+               let web = URL(string: server.absoluteString + "/web/#/details?id=\(item.id)") {
+                Button("Open in Jellyfin", systemImage: "safari") { openURL(web) }
             }
+        } label: {
+            Image(systemName: "ellipsis").foregroundStyle(.white)
         }
     }
-}
-
-private struct EpisodeRow: View {
-    let episode: Item
-
-    var body: some View {
-        NavigationLink(value: episode) {
-            HStack(alignment: .top, spacing: 14) {
-                ItemImage(item: episode, width: landscapeWidth * 0.75)
-                    .frame(width: landscapeWidth * 0.75, height: landscapeWidth * 0.75 * 9 / 16)
-                    .overlay(alignment: .bottom) { WatchProgress(item: episode) }
-                    .overlay(alignment: .topTrailing) { PlayedBadge(item: episode) }
-                    .clipShape(.rect(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text([episode.indexNumber.map { "\($0)." }, episode.name].compactMap { $0 }.joined(separator: " "))
-                        .font(.headline)
-                    if let runtime = episode.runtime { Text(formatRuntime(runtime)).font(.caption).foregroundStyle(.secondary) }
-                    if let overview = episode.overview {
-                        Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(.rect)
-        }
-        .cardButtonStyle()
-    }
+    #endif
 }

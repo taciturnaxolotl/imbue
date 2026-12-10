@@ -1,133 +1,81 @@
 import ServerKit
 import SwiftUI
 
-#if os(tvOS)
-let posterWidth: CGFloat = 220
-let landscapeWidth: CGFloat = 380
-#else
-let posterWidth: CGFloat = 120
-let landscapeWidth: CGFloat = 240
-#endif
-
-enum CardShape {
-    case poster, landscape
-
-    var width: CGFloat { self == .poster ? posterWidth : landscapeWidth }
-    var aspect: CGFloat { self == .poster ? 2 / 3 : 16 / 9 }
+extension Color {
+    static let imbueAccent = Color(red: 1, green: 0.58, blue: 0.04)
+    static let imbueSecondary = Color(white: 0.6)
+    static let imbueFill = Color(white: 0.16)
 }
 
-/// A server image that keeps its frame while loading, so rows don't jump.
+#if os(tvOS)
+let screenPadding: CGFloat = 80
+#else
+let screenPadding: CGFloat = 16
+#endif
+
+extension View {
+    /// The black, orange-tinted look every browse screen shares.
+    func imbueScreen() -> some View {
+        background(Color.black.ignoresSafeArea())
+            .preferredColorScheme(.dark)
+            .tint(.imbueAccent)
+    }
+
+    func cardButtonStyle() -> some View {
+        #if os(tvOS)
+        buttonStyle(.borderless)
+        #else
+        buttonStyle(.plain)
+        #endif
+    }
+
+    func itemDestinations() -> some View {
+        navigationDestination(for: Item.self) { ItemDestination(item: $0) }
+            .navigationDestination(for: Shelf.self) { ShelfView(shelf: $0) }
+    }
+}
+
+/// A server image that keeps its frame while loading; tries each kind in turn until one exists.
 struct ItemImage: View {
     @Environment(AppModel.self) private var model
     let item: Item
-    var kind: ImageKind = .primary
-    var width: CGFloat
+    let kinds: [ImageKind]
+    let width: CGFloat
 
-    var body: some View {
-        AsyncImage(url: model.client?.imageURL(item, kind: kind, maxWidth: Int(width * 2))) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Rectangle().fill(.quaternary).overlay {
-                Image(systemName: item.type == .episode ? "tv" : "film").foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-struct ItemCard: View {
-    let item: Item
-    var shape: CardShape = .poster
-
-    var body: some View {
-        NavigationLink(value: item) {
-            VStack(alignment: .leading, spacing: 6) {
-                ItemImage(item: item, width: shape.width)
-                    .frame(width: shape.width, height: shape.width / shape.aspect)
-                    .overlay(alignment: .bottom) { WatchProgress(item: item) }
-                    .overlay(alignment: .topTrailing) { PlayedBadge(item: item) }
-                    .clipShape(.rect(cornerRadius: 8))
-                Text(shape == .landscape ? (item.seriesName ?? item.name) : item.name)
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-                if let subtitle = subtitle {
-                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            .frame(width: shape.width, alignment: .leading)
-        }
-        .cardButtonStyle()
+    init(item: Item, kind: ImageKind = .primary, width: CGFloat) {
+        self.init(item: item, kinds: [kind], width: width)
     }
 
-    private var subtitle: String? {
-        if shape == .landscape, let label = item.episodeLabel { return "\(label) · \(item.name)" }
-        return item.productionYear.map(String.init)
+    init(item: Item, kinds: [ImageKind], width: CGFloat) {
+        self.item = item
+        self.kinds = kinds
+        self.width = width
     }
-}
-
-struct WatchProgress: View {
-    let item: Item
 
     var body: some View {
-        if let percent = item.userData?.playedPercentage, percent > 0, item.userData?.played != true {
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(.black.opacity(0.5))
-                    Rectangle().fill(.tint).frame(width: geometry.size.width * percent / 100)
-                }
-            }
-            .frame(height: 4)
-        }
-    }
-}
-
-struct PlayedBadge: View {
-    let item: Item
-
-    var body: some View {
-        if item.userData?.played == true {
-            Image(systemName: "checkmark.circle.fill")
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, .tint)
-                .padding(6)
-        } else if let unplayed = item.userData?.unplayedItemCount, unplayed > 0 {
-            Text("\(unplayed)")
-                .font(.caption2.bold())
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.tint, in: .capsule)
-                .foregroundStyle(.white)
-                .padding(6)
-        }
-    }
-}
-
-struct ItemRow: View {
-    let title: String
-    let items: [Item]
-    var shape: CardShape = .poster
-
-    var body: some View {
-        if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.title3.bold()).padding(.horizontal)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 16) {
-                        ForEach(items) { ItemCard(item: $0, shape: shape) }
+        let url = kinds.lazy.compactMap { model.client?.imageURL(item, kind: $0, maxWidth: Int(width * 2)) }.first
+        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                Rectangle().fill(Color.imbueFill).overlay {
+                    if url == nil || phase.error != nil {
+                        Image(systemName: [.episode, .series, .season].contains(item.type) ? "tv" : "film")
+                            .font(.title2).foregroundStyle(.tertiary)
                     }
-                    .padding(.horizontal)
                 }
-                #if os(tvOS)
-                .scrollClipDisabled()
-                #endif
             }
         }
     }
 }
 
-/// Loads once per appearance and shows a retry on failure, so every screen handles errors the same way.
+/// Loads on appearance and refetches in place when `refreshKey` changes, keeping the old value on screen meanwhile.
 struct Loader<Value: Sendable, Content: View>: View {
+    var refreshKey = 0
     let load: () async throws -> Value
     @ViewBuilder let content: (Value) -> Content
     @State private var result: Result<Value, any Error>?
+    @State private var attempt = 0
 
     var body: some View {
         Group {
@@ -139,29 +87,26 @@ struct Loader<Value: Sendable, Content: View>: View {
                 } description: {
                     Text(error.localizedDescription)
                 } actions: {
-                    Button("Try again") { result = nil }
+                    Button("Try again") {
+                        result = nil
+                        attempt += 1
+                    }
                 }
             case nil: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: result == nil) {
-            guard result == nil else { return }
-            do { result = .success(try await load()) } catch is CancellationError {} catch { result = .failure(error) }
+        .task(id: [refreshKey, attempt]) {
+            do {
+                let value = try await load()
+                guard !Task.isCancelled else { return }
+                result = .success(value)
+            } catch {
+                // A failed background refresh keeps showing what was already there.
+                guard !Task.isCancelled else { return }
+                if case .success = result { return }
+                result = .failure(error)
+            }
         }
-    }
-}
-
-extension View {
-    func cardButtonStyle() -> some View {
-        #if os(tvOS)
-        buttonStyle(.borderless)
-        #else
-        buttonStyle(.plain)
-        #endif
-    }
-
-    func itemDestinations() -> some View {
-        navigationDestination(for: Item.self) { ItemDestination(item: $0) }
     }
 }
 
@@ -177,6 +122,26 @@ struct ItemDestination: View {
     }
 }
 
+/// Bold row title with an orange "See All" that opens the full grid.
+struct SectionHeader: View {
+    let title: String
+    var destination: Shelf?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.title2.bold()).foregroundStyle(.white).lineLimit(1)
+            Spacer(minLength: 12)
+            if let destination {
+                NavigationLink(value: destination) {
+                    Text("See All").font(.body.weight(.medium)).foregroundStyle(Color.imbueAccent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, screenPadding)
+    }
+}
+
 func formatTime(_ seconds: TimeInterval) -> String {
     guard seconds.isFinite, seconds >= 0 else { return "--:--" }
     let total = Int(seconds)
@@ -184,7 +149,31 @@ func formatTime(_ seconds: TimeInterval) -> String {
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
 }
 
+/// "01:18:09", the way the resume button shows a position.
+func formatClock(_ seconds: TimeInterval) -> String {
+    let total = Int(max(0, seconds))
+    return String(format: "%02d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
+}
+
+/// "2 hr 4 min", "46 min".
 func formatRuntime(_ seconds: TimeInterval) -> String {
-    let minutes = Int(seconds / 60)
-    return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
+    let minutes = Int((seconds / 60).rounded())
+    guard minutes >= 60 else { return "\(minutes) min" }
+    return minutes % 60 == 0 ? "\(minutes / 60) hr" : "\(minutes / 60) hr \(minutes % 60) min"
+}
+
+extension Item {
+    var playedFraction: Double? {
+        guard userData?.played != true else { return nil }
+        if let percent = userData?.playedPercentage, percent > 0 { return min(percent / 100, 1) }
+        guard let position = userData?.resumePosition, let runtime, runtime > 0 else { return nil }
+        return min(position / runtime, 1)
+    }
+
+    var isUnwatched: Bool {
+        if type == .series || type == .season { return (userData?.unplayedItemCount ?? 0) > 0 && userData?.playedPercentage == nil }
+        return type.isPlayable && userData?.played != true && userData?.resumePosition == nil
+    }
+
+    var yearText: String? { productionYear.map(String.init) }
 }

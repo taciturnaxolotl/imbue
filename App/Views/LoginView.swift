@@ -13,6 +13,18 @@ struct LoginView: View {
         NavigationStack {
             Form {
                 Section {
+                    VStack(spacing: 6) {
+                        Image(systemName: "play.rectangle.fill")
+                            .font(.system(size: 56))
+                            .foregroundStyle(Color.imbueAccent)
+                        Text("imbue").font(.largeTitle.bold())
+                        Text("Sign in to your Jellyfin server").foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                }
+                .listRowBackground(Color.clear)
+                Section {
                     TextField("Server", text: $server, prompt: Text("jellyfin.local:8096"))
                         .textContentType(.URL)
                         .autocorrectionDisabled()
@@ -41,15 +53,18 @@ struct LoginView: View {
                         Task { await signIn() }
                     } label: {
                         HStack {
-                            Text("Sign in")
-                            if signingIn { Spacer(); ProgressView() }
+                            Spacer()
+                            if signingIn { ProgressView().tint(.black) } else { Text("Sign In").bold() }
+                            Spacer()
                         }
+                        .foregroundStyle(.black)
                     }
                     .disabled(server.isEmpty || username.isEmpty || signingIn)
                 }
+                .listRowBackground(Color.imbueAccent.opacity(server.isEmpty || username.isEmpty ? 0.4 : 1))
             }
-            .navigationTitle("imbue")
             .onSubmit { Task { await signIn() } }
+            .imbueScreen()
         }
     }
 

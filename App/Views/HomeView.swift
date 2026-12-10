@@ -8,68 +8,52 @@ struct HomeView: View {
         var resume: [Item]
         var nextUp: [Item]
         var latest: [(library: Item, items: [Item])]
+        var favorites: [Item]
     }
 
     var body: some View {
         if let client = model.client {
-            Loader {
-                async let resume = client.resume()
-                async let nextUp = client.nextUp()
-                let libraries = try await client.views().filter { ["movies", "tvshows", "homevideos", nil].contains($0.collectionType) }
-                let latest = try await withThrowingTaskGroup(of: (Int, Item, [Item]).self) { group in
-                    for (index, library) in libraries.enumerated() {
-                        group.addTask { (index, library, try await client.latest(in: library.id)) }
-                    }
-                    var rows: [(Int, Item, [Item])] = []
-                    for try await row in group { rows.append(row) }
-                    return rows.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
-                }
-                return Rows(resume: try await resume, nextUp: try await nextUp, latest: latest)
+            Loader(refreshKey: model.libraryRevision) {
+                try await Self.rows(client)
             } content: { rows in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 28) {
-                        ItemRow(title: "Continue Watching", items: rows.resume, shape: .landscape)
-                        ItemRow(title: "Next Up", items: rows.nextUp, shape: .landscape)
+                    LazyVStack(alignment: .leading, spacing: 32) {
+                        if !rows.resume.isEmpty { HeroCarousel(items: rows.resume) }
+                        ItemShelf(title: "Next Up", items: rows.nextUp, style: .wide, destination: .nextUp)
                         ForEach(rows.latest, id: \.library.id) { row in
-                            ItemRow(title: "Latest in \(row.library.name)", items: row.items)
+                            ItemShelf(title: "Latest \(row.library.name)", items: row.items, destination: .library(row.library))
                         }
+                        ItemShelf(title: "Favorites", items: rows.favorites, destination: .favorites)
                     }
-                    .padding(.vertical)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
+                }
+                .overlay {
+                    if rows.resume.isEmpty && rows.nextUp.isEmpty && rows.latest.allSatisfy(\.items.isEmpty) && rows.favorites.isEmpty {
+                        ContentUnavailableView("Nothing here yet", systemImage: "film.stack",
+                                               description: Text("Add some movies or shows to your server."))
+                    }
                 }
             }
-            .id(model.libraryRevision)
-            .navigationTitle(model.client?.session.serverName ?? "Home")
+            .navigationTitle("Home")
+            .imbueScreen()
             .itemDestinations()
         }
     }
-}
 
-struct LibrariesView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if let client = model.client {
-            Loader { try await client.views() } content: { libraries in
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: landscapeWidth), spacing: 20)], spacing: 20) {
-                        ForEach(libraries) { library in
-                            NavigationLink(value: library) {
-                                ItemImage(item: library, width: landscapeWidth)
-                                    .aspectRatio(16 / 9, contentMode: .fill)
-                                    .overlay(alignment: .bottomLeading) {
-                                        Text(library.name).font(.headline).foregroundStyle(.white)
-                                            .shadow(radius: 4).padding(10)
-                                    }
-                                    .clipShape(.rect(cornerRadius: 10))
-                            }
-                            .cardButtonStyle()
-                        }
-                    }
-                    .padding()
-                }
+    private static func rows(_ client: JellyfinClient) async throws -> Rows {
+        async let resume = client.resume()
+        async let nextUp = client.nextUp()
+        async let favorites = client.favorites(limit: 24)
+        let libraries = try await client.views().filter { ["movies", "tvshows", "homevideos", nil].contains($0.collectionType) }
+        let latest = try await withThrowingTaskGroup(of: (Int, Item, [Item]).self) { group in
+            for (index, library) in libraries.enumerated() {
+                group.addTask { (index, library, try await client.latest(in: library.id)) }
             }
-            .navigationTitle("Libraries")
-            .itemDestinations()
+            var rows: [(Int, Item, [Item])] = []
+            for try await row in group { rows.append(row) }
+            return rows.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
         }
+        return Rows(resume: try await resume, nextUp: try await nextUp, latest: latest, favorites: try await favorites)
     }
 }

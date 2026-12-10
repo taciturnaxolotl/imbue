@@ -20,6 +20,8 @@ struct ImbueApp: App {
                 }
             }
             .environment(model)
+            .preferredColorScheme(.dark)
+            .tint(.imbueAccent)
             .onChange(of: model.player.plan == nil) { _, ended in
                 if ended { model.libraryRevision += 1 }
             }

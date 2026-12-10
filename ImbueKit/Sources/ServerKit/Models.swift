@@ -78,6 +78,7 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     public var premiereDate: Date?
     public var runTimeTicks: Int64?
     public var communityRating: Double?
+    public var criticRating: Double?
     public var officialRating: String?
     public var collectionType: String?
     public var isFolder: Bool?
@@ -94,8 +95,21 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     public var parentBackdropItemID: String?
     public var parentBackdropImageTags: [String]?
     public var seriesPrimaryImageTag: String?
+    public var seriesThumbImageTag: String?
+    public var parentLogoItemID: String?
+    public var parentLogoImageTag: String?
+    public var parentThumbItemID: String?
+    public var parentThumbImageTag: String?
     public var userData: UserData?
     public var mediaSources: [MediaSource]?
+    public var remoteTrailers: [MediaURL]?
+
+    /// A stub that names an item before it's fetched, e.g. to navigate to an episode's series.
+    public init(id: String, name: String, type: Kind) {
+        self.id = id
+        self.name = name
+        self.type = type
+    }
 
     public var runtime: TimeInterval? { runTimeTicks.map(Ticks.seconds) }
 
@@ -104,6 +118,11 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
         guard type == .episode, let episode = indexNumber else { return nil }
         return parentIndexNumber.map { "S\($0):E\(episode)" } ?? "E\(episode)"
     }
+}
+
+public struct MediaURL: Codable, Sendable, Hashable {
+    public var url: String?
+    public var name: String?
 }
 
 public struct Page<Element: Sendable & Decodable>: Sendable, Decodable {
@@ -130,6 +149,7 @@ public struct MediaSource: Codable, Sendable, Hashable, Identifiable {
     public var mediaStreams: [MediaStream]?
     public var defaultAudioStreamIndex: Int?
     public var defaultSubtitleStreamIndex: Int?
+    public var transcodingURL: String?
 
     public var streams: [MediaStream] { mediaStreams ?? [] }
     public func streams(_ kind: MediaStream.Kind) -> [MediaStream] { streams.filter { $0.type == kind } }
