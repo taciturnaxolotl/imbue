@@ -30,8 +30,8 @@ final class AppModel {
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
     }
 
-    func signIn(server: String, username: String, password: String) async throws {
-        let session = try await JellyfinClient.login(server: try URL.jellyfinServer(server), username: username,
+    func signIn(server: URL, username: String, password: String) async throws {
+        let session = try await JellyfinClient.login(server: server, username: username,
                                                      password: password, device: Self.device)
         Keychain.session = session
         client = JellyfinClient(session: session)

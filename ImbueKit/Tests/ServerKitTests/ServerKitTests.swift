@@ -133,3 +133,31 @@ import Testing
                                         accessToken: "t", device: DeviceIdentity(device: "d", deviceID: "i", version: "1")))
     }
 }
+
+@Suite struct ServerCandidateTests {
+    @Test func bareHostTriesJellyfinPortsAndProxies() throws {
+        #expect(try URL.jellyfinCandidates("prattle").map(\.absoluteString)
+            == ["http://prattle:8096", "https://prattle", "https://prattle:8920", "http://prattle"])
+    }
+
+    @Test func explicitPortOrSchemeIsRespected() throws {
+        #expect(try URL.jellyfinCandidates("prattle:8096").map(\.absoluteString) == ["http://prattle:8096"])
+        #expect(try URL.jellyfinCandidates("https://jf.example.com/base").map(\.absoluteString)
+            == ["https://jf.example.com/base", "https://jf.example.com:8920/base"])
+    }
+
+    /// `IMBUE_FIND=prattle swift test --filter findsATypedServer` resolves any address the way the login screen does.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["IMBUE_FIND"] != nil))
+    func findsATypedServer() async throws {
+        let start = ContinuousClock.now
+        let found = try await JellyfinClient.findServer(ProcessInfo.processInfo.environment["IMBUE_FIND"]!,
+                                                        device: DeviceIdentity(device: "t", deviceID: "t", version: "0"))
+        print("found \(found.info.serverName) at \(found.address) in \(ContinuousClock.now - start)")
+    }
+
+    @Test func findsTheDemoServerWithoutAScheme() async throws {
+        guard ProcessInfo.processInfo.environment["IMBUE_SERVER"] != nil else { return }
+        let found = try await JellyfinClient.findServer("demo.jellyfin.org/stable", device: DeviceIdentity(device: "t", deviceID: "t", version: "0"))
+        #expect(found.address.absoluteString == "https://demo.jellyfin.org/stable")
+    }
+}

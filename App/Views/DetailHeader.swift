@@ -22,8 +22,8 @@ struct DetailHeader: View {
                     .init(color: .black.opacity(0.45), location: 0),
                     .init(color: .clear, location: 0.22),
                     .init(color: .clear, location: 0.5),
-                    .init(color: .black.opacity(0.7), location: 0.8),
-                    .init(color: .black, location: 1),
+                    .init(color: .imbueBackground.opacity(0.7), location: 0.8),
+                    .init(color: .imbueBackground, location: 1),
                 ], startPoint: .top, endPoint: .bottom)
             }
             .overlay(alignment: .bottom) {

@@ -32,14 +32,14 @@ struct PlayButton: View {
         Button { model.play(item) } label: {
             Label(label, systemImage: "play.fill")
                 .font(.headline)
-                .foregroundStyle(.black)
+                .foregroundStyle(Color.imbueInk)
                 .frame(maxWidth: .infinity)
                 .frame(height: Metrics.playButtonHeight)
                 .background {
                     GeometryReader { geometry in
                         ZStack(alignment: .leading) {
-                            Color(white: 0.72)
-                            Color.white.frame(width: geometry.size.width * (item.playedFraction ?? 1))
+                            Color.imbueCream.opacity(0.6)
+                            Color.imbueCream.frame(width: geometry.size.width * (item.playedFraction ?? 1))
                         }
                     }
                 }
@@ -167,7 +167,7 @@ struct ExpandableText: View {
                             .foregroundStyle(.white)
                             .padding(.leading, 36)
                             .background {
-                                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.45)],
+                                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .imbueBackground, location: 0.45)],
                                                startPoint: .leading, endPoint: .trailing)
                             }
                     }

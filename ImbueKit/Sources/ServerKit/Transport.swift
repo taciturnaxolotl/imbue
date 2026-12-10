@@ -36,6 +36,7 @@ public struct Session: Codable, Sendable, Hashable {
 
 public enum JellyfinError: Error, Sendable, LocalizedError {
     case invalidServerAddress(String)
+    case serverNotFound(String)
     /// The credentials or token were refused; the session is no longer usable.
     case unauthorized
     case http(status: Int, body: String)
@@ -44,6 +45,7 @@ public enum JellyfinError: Error, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidServerAddress(let address): "\"\(address)\" isn't a server address."
+        case .serverNotFound(let address): "No Jellyfin server answered at \"\(address)\"."
         case .unauthorized: "The server didn't accept these credentials."
         case .http(let status, _): "The server answered with an error (\(status))."
         case .notDirectPlayable(let reason): "The server won't direct play this file (\(reason))."
@@ -177,5 +179,51 @@ extension URL {
             throw JellyfinError.invalidServerAddress(input)
         }
         return url
+    }
+
+    /// Where a typed address may really be, most likely first. Without a port that means Jellyfin's
+    /// defaults (8096 plain, 8920 TLS) as well as a reverse proxy on 443 / 80; without a scheme, both.
+    public static func jellyfinCandidates(_ input: String) throws -> [URL] {
+        let typed = try jellyfinServer(input)
+        let hasScheme = input.contains("://")
+        guard typed.port == nil, var parts = URLComponents(url: typed, resolvingAgainstBaseURL: false) else { return [typed] }
+        let options: [(scheme: String, port: Int?)] = hasScheme
+            ? (typed.scheme == "https" ? [("https", nil), ("https", 8920)] : [("http", 8096), ("http", nil)])
+            : [("http", 8096), ("https", nil), ("https", 8920), ("http", nil)]
+        return options.compactMap { option in
+            parts.scheme = option.scheme
+            parts.port = option.port
+            return parts.url
+        }
+    }
+}
+
+extension JellyfinClient {
+    /// Resolves a typed address to a server that answers as Jellyfin, trying the likely ports at once.
+    public static func findServer(_ input: String, device: DeviceIdentity, timeout: TimeInterval = 6) async throws -> DiscoveredServer {
+        let candidates = try URL.jellyfinCandidates(input)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+
+        // Settles as soon as every more likely candidate has failed, not when the slowest one times out.
+        let best = await withTaskGroup(of: (Int, DiscoveredServer?).self) { group -> DiscoveredServer? in
+            for (rank, url) in candidates.enumerated() {
+                group.addTask { (rank, try? await DiscoveredServer(address: url, info: publicInfo(at: url, device: device, urlSession: session))) }
+            }
+            var answers: [Int: DiscoveredServer?] = [:]
+            for await (rank, answer) in group {
+                answers[rank] = answer
+                for rank in candidates.indices {
+                    guard let settled = answers[rank] else { break }
+                    if let server = settled { group.cancelAll(); return server }
+                }
+            }
+            return nil
+        }
+        guard let best else { throw JellyfinError.serverNotFound(input) }
+        return best
     }
 }

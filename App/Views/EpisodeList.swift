@@ -49,10 +49,10 @@ private struct SeasonChip: View {
         Button(action: action) {
             Text(title)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(selected ? .black : .white)
+                .foregroundStyle(selected ? Color.imbueInk : .white)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(selected ? Color.white : Color.imbueFill, in: .capsule)
+                .background(selected ? Color.imbueCream : Color.imbueFill, in: .capsule)
         }
         .buttonStyle(PressableButtonStyle())
     }

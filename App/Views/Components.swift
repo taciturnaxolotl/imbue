@@ -1,16 +1,21 @@
 import ServerKit
 import SwiftUI
 
+/// The icon's palette: three blue washes on cream.
 extension Color {
-    static let imbueAccent = Color(red: 1, green: 0.58, blue: 0.04)
+    static let imbueAccent = Color(red: 0x4A / 255, green: 0x68 / 255, blue: 0xC2 / 255)
+    static let imbueDeep = Color(red: 0x2C / 255, green: 0x4A / 255, blue: 0xA6 / 255)
+    static let imbueInk = Color(red: 0x1A / 255, green: 0x2F / 255, blue: 0x73 / 255)
+    static let imbueCream = Color(.displayP3, red: 0.937, green: 0.914, blue: 0.863)
+    static let imbueBackground = Color(red: 0.03, green: 0.045, blue: 0.1)
     static let imbueSecondary = Color(white: 0.6)
-    static let imbueFill = Color(white: 0.16)
+    static let imbueFill = Color(red: 0.1, green: 0.13, blue: 0.22)
 }
 
 extension View {
-    /// The black, orange-tinted look every browse screen shares.
+    /// The deep navy, blue-tinted look every browse screen shares.
     func imbueScreen() -> some View {
-        background(Color.black.ignoresSafeArea())
+        background(Color.imbueBackground.ignoresSafeArea())
             .preferredColorScheme(.dark)
             .tint(.imbueAccent)
     }
