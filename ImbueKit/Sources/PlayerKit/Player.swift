@@ -38,6 +38,8 @@ public final class Player {
     private var phase = Phase.idle
     /// Why the last playback ended early, until dismissed.
     public private(set) var error: String?
+    /// The skippable segment under the playhead, if any.
+    public private(set) var skippableSegment: MediaSegment?
     /// Called once the server has the last report of a session that ended, so watch state can be refetched.
     @ObservationIgnored public var onSessionEnded: (@MainActor () -> Void)?
 
@@ -46,6 +48,10 @@ public final class Player {
     /// The last ended session's reports, which the next session's wait behind.
     @ObservationIgnored private var lastReports: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
+    /// The clock's last reading, to tell entering a segment forwards from seeking back into it.
+    @ObservationIgnored private var playhead: TimeInterval = 0
+    /// The segments of this item automatic skipping has had its one go at.
+    @ObservationIgnored private var autoSkipped: Set<MediaSegment.ID> = []
 
     private var session: Session? {
         if case .playing(let session) = phase { session } else { nil }
@@ -69,8 +75,13 @@ public final class Player {
     public init() throws {
         engine = try AetherEngine()
         engine.deactivatesAudioSessionOnStop = true
-        // AVKit owns Now Playing on the native route; the engine owns it on the software route.
         engine.ownsSoftwareNowPlaying = true
+        #if os(iOS)
+        // iOS shows every route in our own player on the bare layer, so nothing from AVKit activates audio or owns Now Playing.
+        engine.nativeAudioSessionActivationEnabled = true
+        engine.ownsVideoNowPlayingSession = true
+        engine.ownsVideoNowPlayingCommands = true
+        #endif
         // No subtitle offset control, so no read-ahead: on Matroska that reader downloads the video a second time.
         engine.maximumSubtitleAdvanceSeconds = 0
 
@@ -88,6 +99,9 @@ public final class Player {
             default: break
             }
         }.store(in: &subscriptions)
+
+        // The clock ticks at ~10 Hz while playing and on every seek, and the segment only changes on entering or leaving one.
+        engine.clock.$currentTime.sink { [weak self] time in self?.follow(time) }.store(in: &subscriptions)
 
         engine.seekEvents.sink { [weak self] event in
             if case .landed = event.outcome { self?.reportProgress() }
@@ -120,6 +134,8 @@ public final class Player {
         EngineLog.emit("[imbue] play requested: \(item.name)", category: .engine)
         stop()
         error = nil
+        playhead = 0
+        autoSkipped = []
         let context = Context(client: client, settings: settings)
         phase = .negotiating(item, context)
         run {
@@ -154,6 +170,13 @@ public final class Player {
         Task { await engine.seek(to: target) }
     }
 
+    /// Seeks to the end of the segment under the playhead; credits that run to the end end playback.
+    public func skipSegment() {
+        guard let segment = skippableSegment else { return }
+        let duration = engine.duration
+        Task { await engine.seek(to: duration > 0 ? min(segment.end, duration) : segment.end) }
+    }
+
     /// Ends playback, including one still negotiating, telling the server where the viewer stopped.
     /// The returned task finishes once the server has every report.
     @discardableResult
@@ -162,6 +185,7 @@ public final class Player {
         load = nil
         endReporting()
         phase = .idle
+        skippableSegment = nil
         engine.stop()
         return lastReports
     }
@@ -211,6 +235,8 @@ public final class Player {
         if !sameItem { stageNowPlaying(plan.item, client: context.client) }
 
         EngineLog.emit("[imbue] loading \(plan.delivery) at \(plan.startPosition ?? 0)s", category: .engine)
+        // Holds the old picture across a renegotiation instead of flashing black.
+        if sameItem { engine.prepareForItemReplacement() }
         try await engine.load(
             url: plan.streamURL,
             startPosition: plan.startPosition,
@@ -218,10 +244,27 @@ public final class Player {
             audioSourceStreamIndex: plan.audioStream.flatMap(plan.engineTrackID).map(Int32.init)
         )
         try Task.checkCancellation()
-        // Each load starts with the renditions deselected; AVKit draws whichever subtitle the engine has on.
-        engine.setNativeSubtitleRendering(true)
+        #if os(tvOS)
+        // AVKit draws the subtitle on tvOS's native player; on remoteBypass AVPlayer already owns the selection.
+        if engine.videoRoute != .remoteBypass { engine.setNativeSubtitleRendering(true) }
+        #endif
         let reporter = PlaybackReporter(client: context.client, plan: plan, after: lastReports, start: state()) { [weak self] in self?.state() }
         update { $0.reporter = reporter }
+    }
+
+    /// Follows the playhead into and out of segments, skipping on entry when the viewer chose automatic skipping.
+    /// Until the first frame the clock hasn't reached the start position, so it is ignored.
+    private func follow(_ time: TimeInterval) {
+        guard engine.hasFirstFrameReadyForDisplay else { return }
+        let forward = time >= playhead
+        playhead = time
+        let segment = plan?.segment(at: time)
+        guard segment != skippableSegment else { return }
+        skippableSegment = segment
+        // Entering backwards uses up the segment's one go too, so a segment the viewer went back to stays.
+        guard let segment, session?.context.settings.segmentSkipping == .automatic,
+              autoSkipped.insert(segment.id).inserted, forward else { return }
+        skipSegment()
     }
 
     private func update(_ change: (inout Session) -> Void) {
