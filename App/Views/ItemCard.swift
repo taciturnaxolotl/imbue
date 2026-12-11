@@ -1,3 +1,4 @@
+import DownloadKit
 import ServerKit
 import SwiftUI
 
@@ -66,6 +67,9 @@ struct Artwork: View {
             .overlay(alignment: .bottom) {
                 if let fraction = item.playedFraction { ProgressStrip(fraction: fraction, inset: corner * 0.6) }
             }
+            .overlay {
+                if let download = model.downloads[item.id], download.state != .completed { DownloadingCover(download: download) }
+            }
             .clipShape(shape)
             .overlay { shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5) }
             .cardHover()
@@ -97,6 +101,41 @@ private struct DownloadedBadge: View {
             .foregroundStyle(.white, .black.opacity(0.45))
             .padding(inset)
             .accessibilityLabel("Downloaded")
+    }
+}
+
+/// Frosts the artwork of something still downloading, with a ring and percentage over it.
+private struct DownloadingCover: View {
+    let download: Download
+
+    var body: some View {
+        let fraction = download.progress ?? download.expectedBytes.map { Double(download.bytesReceived) / Double(max($0, 1)) } ?? 0
+        GeometryReader { geometry in
+            let side = min(geometry.size.width, geometry.size.height) * 0.62
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Circle().stroke(.white.opacity(0.25), lineWidth: side * 0.035)
+                    .frame(width: side, height: side)
+                Circle().trim(from: 0, to: max(fraction, 0.01))
+                    .stroke(Color.imbueAccent, style: StrokeStyle(lineWidth: side * 0.035, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: side, height: side)
+                    .animation(.easeOut(duration: 0.3), value: fraction)
+                Group {
+                    switch download.state {
+                    case .paused: Image(systemName: "pause.fill")
+                    case .failed, .missing: Image(systemName: "exclamationmark")
+                    case .queued: Image(systemName: "clock")
+                    default: Text(fraction, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                    }
+                }
+                .font(.system(size: side * 0.24, weight: .medium))
+                .foregroundStyle(.white)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .environment(\.colorScheme, .dark)
+        .accessibilityLabel("Downloading")
     }
 }
 

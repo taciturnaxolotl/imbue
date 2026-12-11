@@ -84,8 +84,10 @@ private struct DownloadsRow: View {
                     .padding(.horizontal, Metrics.screenPadding)
             }
         } else {
-            let recent = library.downloads.sorted { $0.addedAt > $1.addedAt }.prefix(20).map(\.item)
-            ItemShelf(title: "Downloads", items: Array(recent), style: .wide, destination: .downloads)
+            // Posters like every other row: a movie as itself, episodes as their show, newest first.
+            let titles = library.movies.map { ($0.addedAt, $0.item) } + library.shows.map { ($0.addedAt, $0.series) }
+            let recent = titles.sorted { $0.0 > $1.0 }.prefix(20).map(\.1)
+            ItemShelf(title: "Downloads", items: Array(recent), destination: .downloads)
         }
     }
 }
