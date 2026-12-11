@@ -104,38 +104,67 @@ private struct DownloadedBadge: View {
     }
 }
 
-/// Frosts the artwork of something still downloading, with a ring and percentage over it.
+/// Frosts the artwork of something still downloading, with a thick ring and its percentage, or a word for a
+/// download that isn't moving: Queued, Paused, Failed.
 private struct DownloadingCover: View {
     let download: Download
 
     var body: some View {
         let fraction = download.progress ?? download.expectedBytes.map { Double(download.bytesReceived) / Double(max($0, 1)) } ?? 0
         GeometryReader { geometry in
-            let side = min(geometry.size.width, geometry.size.height) * 0.62
+            let side = min(geometry.size.width, geometry.size.height) * 0.66
+            let line = max(side * 0.085, 3)
             ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Circle().stroke(.white.opacity(0.25), lineWidth: side * 0.035)
-                    .frame(width: side, height: side)
-                Circle().trim(from: 0, to: max(fraction, 0.01))
-                    .stroke(Color.imbueAccent, style: StrokeStyle(lineWidth: side * 0.035, lineCap: .round))
+                Circle().stroke(.white.opacity(0.22), lineWidth: line)
+                Circle().trim(from: 0, to: stalled ? 0 : max(fraction, 0.015))
+                    .stroke(ringColor, style: StrokeStyle(lineWidth: line, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .frame(width: side, height: side)
                     .animation(.easeOut(duration: 0.3), value: fraction)
-                Group {
-                    switch download.state {
-                    case .paused: Image(systemName: "pause.fill")
-                    case .failed, .missing: Image(systemName: "exclamationmark")
-                    case .queued: Image(systemName: "clock")
-                    default: Text(fraction, format: .percent.precision(.fractionLength(0))).monospacedDigit()
-                    }
-                }
-                .font(.system(size: side * 0.24, weight: .medium))
-                .foregroundStyle(.white)
+                label(fraction: fraction, side: side)
             }
+            .frame(width: side, height: side)
             .frame(width: geometry.size.width, height: geometry.size.height)
+            .background(.ultraThinMaterial)
         }
         .environment(\.colorScheme, .dark)
-        .accessibilityLabel("Downloading")
+        .accessibilityLabel(status ?? "Downloading")
+    }
+
+    /// Queued and failed downloads have no progress worth drawing.
+    private var stalled: Bool {
+        switch download.state {
+        case .queued, .failed, .missing: true
+        default: false
+        }
+    }
+
+    private var status: String? {
+        switch download.state {
+        case .queued: "Queued"
+        case .paused: "Paused"
+        case .failed, .missing: "Failed"
+        default: nil
+        }
+    }
+
+    private var ringColor: Color {
+        download.state == .paused ? .white.opacity(0.7) : .imbueAccent
+    }
+
+    @ViewBuilder private func label(fraction: Double, side: CGFloat) -> some View {
+        if let status {
+            Text(status)
+                .font(.system(size: side * 0.17, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.9))
+                .minimumScaleFactor(0.6)
+                .padding(.horizontal, side * 0.12)
+        } else {
+            Text(fraction, format: .percent.precision(.fractionLength(0)))
+                .font(.system(size: side * 0.27, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .contentTransition(.numericText(value: fraction))
+        }
     }
 }
 
