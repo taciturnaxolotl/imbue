@@ -2,13 +2,15 @@ import ServerKit
 import SwiftUI
 
 /// Loads with the signed-in client, then refetches in place whenever watch state changes, and on pull to
-/// refresh when `refreshable`, keeping the old value on screen meanwhile.
+/// refresh when `refreshable`, keeping the old value on screen meanwhile. While offline it shows what `offline`
+/// builds from downloads instead, when that is anything.
 /// Reloads on a new library revision or a retry, not when `load` changes; give it an `.id` for that.
 struct Loader<Value: Sendable, Content: View>: View {
     @Environment(\.client) private var client
     @Environment(AppModel.self) private var model
     private let refreshable: Bool
     private let load: (JellyfinClient) async throws -> Value
+    private let offline: ((OfflineLibrary) -> Value?)?
     private let content: (Value) -> Content
     @State private var result: Result<Value, any Error>?
     @State private var attempt = 0
@@ -16,13 +18,22 @@ struct Loader<Value: Sendable, Content: View>: View {
     @State private var loadedRevision: Int?
 
     init(refreshable: Bool = false, _ load: @escaping (JellyfinClient) async throws -> Value,
-         @ViewBuilder content: @escaping (Value) -> Content) {
+         offline: ((OfflineLibrary) -> Value?)? = nil, @ViewBuilder content: @escaping (Value) -> Content) {
         self.refreshable = refreshable
         self.load = load
+        self.offline = offline
         self.content = content
     }
 
     var body: some View {
+        if model.isOffline, let value = offline?(model.offline) {
+            content(value)
+        } else {
+            online
+        }
+    }
+
+    @ViewBuilder private var online: some View {
         let loaded = Group {
             switch result {
             case .success(let value): content(value)
@@ -38,6 +49,8 @@ struct Loader<Value: Sendable, Content: View>: View {
         // A failed background refetch keeps showing what was already there.
         .task(id: [model.libraryRevision, attempt]) {
             guard model.libraryRevision != loadedRevision else { return }
+            // A failure from before going offline shouldn't sit on screen while the server is asked again.
+            if case .failure = result { result = nil }
             try? await fetch()
         }
 
@@ -54,9 +67,11 @@ struct Loader<Value: Sendable, Content: View>: View {
         do {
             let value = try await load(client)
             guard !Task.isCancelled else { return }
+            model.connectivity.succeeded()
             result = .success(value)
         } catch {
             guard !Task.isCancelled else { return }
+            model.connectivity.report(error)
             if case .success = result { throw error }
             result = .failure(error)
         }
@@ -85,7 +100,7 @@ private struct RefreshAlert: ViewModifier {
     }
 }
 
-/// Offers the Downloads tab too when there is something there to watch, as the server may be out of reach.
+/// What went wrong with a retry; offline, that the page needs the server, as downloads show without it.
 struct LoadFailure: View {
     @Environment(AppModel.self) private var model
     let error: any Error
@@ -93,14 +108,15 @@ struct LoadFailure: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Couldn't load", systemImage: "exclamationmark.triangle")
+            if model.isOffline {
+                Label("Not available offline", systemImage: "wifi.slash")
+            } else {
+                Label("Couldn't load", systemImage: "exclamationmark.triangle")
+            }
         } description: {
-            Text(error.localizedDescription)
+            Text(model.isOffline ? "Downloaded movies and episodes still play." : error.localizedDescription)
         } actions: {
             Button("Try again", action: retry)
-            if model.tab != .downloads && model.downloads.hasCompleted {
-                Button("Go to Downloads") { model.tab = .downloads }
-            }
         }
     }
 }

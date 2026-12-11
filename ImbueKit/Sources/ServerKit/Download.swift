@@ -1,6 +1,6 @@
 import Foundation
 
-/// A transcode to one fragmented MP4 file with a single audio track: HEVC video, AAC audio.
+/// A transcode to fragmented MP4 with a single audio track: HEVC video, AAC audio.
 public struct FileTranscode: Codable, Sendable, Hashable {
     public var maxWidth: Int
     public var videoBitrate: Int
@@ -32,22 +32,25 @@ extension JellyfinClient {
         transport.url("Items/\(id)/Download")
     }
 
-    /// `transcode` as one fragmented MP4, from `start` seconds in. A restarted transcode numbers its
-    /// fragments and timestamps from zero again. Jellyfin keys a progressive transcode's file on the play
-    /// session and serves an existing one from its start whatever else was asked, so each request gets its own.
-    public func transcodeURL(_ id: Item.ID, source: MediaSource.ID, _ transcode: FileTranscode, from start: TimeInterval) -> URL {
-        // Stream copy would start a resumed part on a keyframe before `start`, not at it.
-        transport.url("Videos/\(id)/stream.mp4", [
-            "static": "false", "mediaSourceId": source, "playSessionId": UUID().uuidString,
+    /// `transcode` as an HLS playlist of fMP4 segments `segmentLength` seconds long. Jellyfin transcodes each
+    /// segment when it is asked for, restarting at it after a minute without requests or on a jump ahead.
+    public func transcodePlaylistURL(_ id: Item.ID, source: MediaSource.ID, _ transcode: FileTranscode, segmentLength: Int) -> URL {
+        // Stream copy would cut segments on the source's keyframes, not on the segment length.
+        transport.url("Videos/\(id)/main.m3u8", [
+            "mediaSourceId": source, "playSessionId": UUID().uuidString,
             "videoCodec": "hevc", "audioCodec": "aac", "allowVideoStreamCopy": "false", "allowAudioStreamCopy": "false",
+            "segmentContainer": "mp4", "segmentLength": String(segmentLength), "minSegments": "1", "breakOnNonKeyFrames": "false",
             "maxWidth": String(transcode.maxWidth), "videoBitRate": String(transcode.videoBitrate),
             "audioBitRate": String(transcode.audioBitrate), "audioChannels": String(transcode.audioChannels),
             "audioStreamIndex": transcode.audioStreamIndex.map(String.init),
             "subtitleStreamIndex": transcode.burnInSubtitle.map(String.init),
             "subtitleMethod": transcode.burnInSubtitle == nil ? nil : "Encode",
-            // Jellyfin's ffmpeg -ss takes milliseconds and truncates, so a start on a frame keeps that frame.
-            "startTimeTicks": start > 0 ? String(Int64(start * Ticks.perSecond)) : nil,
         ])
+    }
+
+    /// A segment of a transcode playlist, from the uri the playlist gives it, on the server as reached now.
+    public func transcodeSegmentURL(_ id: Item.ID, uri: String) -> URL? {
+        URL(string: uri, relativeTo: transport.url("Videos/\(id)/main.m3u8"))?.absoluteURL
     }
 
     /// A text subtitle stream converted to WebVTT by the server.

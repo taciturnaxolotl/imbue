@@ -50,6 +50,13 @@ public struct Home: Sendable {
     public var latest: [Latest]
     public var favorites: [Item]
 
+    public init(resume: [Item], nextUp: [Item], latest: [Latest], favorites: [Item]) {
+        self.resume = resume
+        self.nextUp = nextUp
+        self.latest = latest
+        self.favorites = favorites
+    }
+
     public var isEmpty: Bool { resume.isEmpty && nextUp.isEmpty && latest.allSatisfy(\.items.isEmpty) && favorites.isEmpty }
 }
 
@@ -63,6 +70,14 @@ public struct ItemDetail: Sendable {
     /// For a series or season, the episode the Play button starts.
     public var nextEpisode: Item?
     public var similar: [Item]
+
+    public init(item: Item, seasons: [Item], episodes: [Item] = [], nextEpisode: Item? = nil, similar: [Item]) {
+        self.item = item
+        self.seasons = seasons
+        self.episodes = episodes
+        self.nextEpisode = nextEpisode
+        self.similar = similar
+    }
 }
 
 public struct JellyfinClient: Sendable {
@@ -238,6 +253,11 @@ public struct JellyfinClient: Sendable {
         }
         return Account(imageURL: image, isAdministrator: user.policy?.isAdministrator ?? false,
                        canDownload: user.policy?.enableContentDownloading ?? false, serverVersion: server.version)
+    }
+
+    /// Whether the server answers at all, from its cheapest unauthenticated endpoint.
+    public func ping() async throws {
+        try await transport.send("GET", "System/Info/Public")
     }
 
     /// The server's own web dashboard.

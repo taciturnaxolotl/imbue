@@ -19,8 +19,8 @@ struct DownloadButton: View {
             let state = downloads.state(of: episodes)
             Menu {
                 if state.remaining > 0 {
-                    QualityOptions(title: seasonTitle(state)) { downloads.download(episodes, quality: $0) } detail: { quality in
-                        sizeText(downloads.estimatedBytes(of: episodes, quality: quality), quality)
+                    QualityOptions(title: seasonTitle(state), items: episodes, takesWhatFits: true) {
+                        downloads.download(episodes, quality: $0)
                     }
                 }
                 ForEach(actions.filter { $0.role == .destructive }) { $0.menuButton }
@@ -30,10 +30,14 @@ struct DownloadButton: View {
             .downloadMenuStyle(label: state.title ?? "Download \(item.name)")
         } else if item.type.isPlayable {
             let state = downloads[item.id]?.state
-            menu(primary: actions.first { $0.role != .destructive }) {
+            // When the default quality won't fit, a tap opens the menu to say so and offer one that does.
+            let fitsDefault = downloads.estimatedBytes(of: [item], quality: downloads.settings.quality).map(downloads.fits) ?? true
+            menu(primary: state == nil && !fitsDefault ? nil : actions.first { $0.role != .destructive }) {
                 if state == nil {
-                    QualityOptions(title: "Download") { downloads.download(item, quality: $0) } detail: { quality in
-                        itemDetail(quality, plan: downloads.plan(for: item, quality: quality))
+                    QualityOptions(title: "Download", items: [item], largestFitting: downloads.largestQualityThatFits(item)) {
+                        downloads.download(item, quality: $0)
+                    } note: {
+                        planNote($0, plan: downloads.plan(for: item, quality: $0))
                     }
                 } else {
                     ForEach(actions) { $0.menuButton }
@@ -60,16 +64,11 @@ struct DownloadButton: View {
         state.isEmpty ? "Download \(item.name) · \(episodesText(state.total))" : "Download \(episodesText(state.remaining)) more"
     }
 
-    private func itemDetail(_ quality: DownloadQuality, plan: DownloadPlan?) -> String {
-        let size = sizeText(plan?.estimatedBytes, quality)
-        guard let plan else { return size }
-        if plan.fellBack { return "\(size), as High: the server doesn't allow originals" }
-        if plan.isOriginal && quality != .original { return "\(size), the original as it's smaller" }
-        return size
-    }
-
-    private func sizeText(_ bytes: Int64?, _ quality: DownloadQuality) -> String {
-        bytes.map { "About \(formatBytes($0))" } ?? quality.summary
+    /// Why the plan differs from what was asked for, if it does.
+    private func planNote(_ quality: DownloadQuality, plan: DownloadPlan?) -> String? {
+        guard let plan else { return nil }
+        if plan.fellBack { return "as High: the server doesn't allow originals" }
+        return plan.isOriginal && quality != .original ? "the original as it's smaller" : nil
     }
 }
 
@@ -82,23 +81,53 @@ private extension View {
     }
 }
 
-/// One entry per quality with `detail` under it, the default marked.
+/// One entry per quality with what downloading `items` at it takes, the default marked. One that won't fit says so,
+/// and the title names one that does when the default doesn't.
 private struct QualityOptions: View {
     @Environment(AppModel.self) private var model
     let title: String
+    let items: [Item]
+    /// The best quality that fits; worked out from the sizes when not given.
+    var largestFitting: DownloadQuality?
+    /// A season downloads the episodes that fit, so a quality too big for all of them can still be picked.
+    var takesWhatFits = false
     let choose: (DownloadQuality) -> Void
-    let detail: (DownloadQuality) -> String
+    var note: (DownloadQuality) -> String? = { _ in nil }
 
     var body: some View {
-        let preferred = model.downloads.settings.quality
-        Section(title) {
+        let downloads = model.downloads
+        let fits = { (quality: DownloadQuality) in size(quality).map(downloads.fits) ?? true }
+        Section(header(fits: fits)) {
             ForEach(DownloadQuality.allCases) { quality in
                 Button { choose(quality) } label: {
-                    Text(quality == preferred ? "\(quality.title) (Default)" : quality.title)
-                    Text(detail(quality))
+                    Text(quality == downloads.settings.quality ? "\(quality.title) (Default)" : quality.title)
+                    Text(detail(quality, fits: fits(quality)))
                 }
+                .disabled(!takesWhatFits && !fits(quality))
             }
         }
+    }
+
+    /// "Download · 48 GB free", or "Not enough space for High (5.4 GB). Medium fits (2.7 GB)."
+    private func header(fits: (DownloadQuality) -> Bool) -> String {
+        let preferred = model.downloads.settings.quality
+        if !fits(preferred), let bytes = size(preferred) {
+            let short = "Not enough space for \(preferred.title) (\(formatBytes(bytes)))."
+            let fitting = largestFitting ?? DownloadQuality.allCases.first { fits($0) && size($0) != nil }
+            guard let fitting, let fittingBytes = size(fitting) else { return short }
+            return "\(short) \(fitting.title) fits (\(formatBytes(fittingBytes)))."
+        }
+        return [title, model.downloads.availableCapacity.map { "\(formatBytes($0)) free" }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func size(_ quality: DownloadQuality) -> Int64? {
+        model.downloads.estimatedBytes(of: items, quality: quality)
+    }
+
+    private func detail(_ quality: DownloadQuality, fits: Bool) -> String {
+        guard let bytes = size(quality) else { return quality.summary }
+        let about = fits ? "About \(formatBytes(bytes))" : "Not enough space (\(formatBytes(bytes)))"
+        return [about, note(quality)].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

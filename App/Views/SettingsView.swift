@@ -68,6 +68,7 @@ struct SettingsView: View {
         }
         .navigationTitle("Settings")
         .imbueScreen()
+        .itemDestinations()
     }
 }
 

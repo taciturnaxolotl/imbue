@@ -80,14 +80,36 @@ private struct SeasonBar: View {
     let episodes: [Item]
 
     var body: some View {
+        let state = model.downloads.state(of: episodes)
         HStack {
-            Text(model.downloads.state(of: episodes).title ?? episodesText(episodes.count))
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color.imbueSecondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(state.title ?? episodesText(episodes.count))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.imbueSecondary)
+                if model.downloads.lastSkippedForSpace > 0 && state.remaining > 0 && !state.isEmpty {
+                    Text("Not enough space for the rest").font(.caption).foregroundStyle(Color.imbueAccent)
+                }
+            }
             Spacer(minLength: 12)
             DownloadButton(item: season, episodes: episodes)
         }
         .padding(.horizontal, Metrics.screenPadding)
+    }
+}
+
+/// A show's downloaded episodes under their season names, for its page offline.
+struct DownloadedSeasons: View {
+    let episodes: [Item]
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+            ForEach(OfflineLibrary.seasons(episodes)) { season in
+                VStack(alignment: .leading, spacing: 16) {
+                    SectionHeader(title: season.title)
+                    EpisodeList(episodes: season.episodes)
+                }
+            }
+        }
     }
 }
 
@@ -135,7 +157,7 @@ private struct EpisodeRow: View {
         .contextMenu {
             Button(shown.userData?.resumePosition == nil ? "Play" : "Resume", systemImage: "play") { model.play(episode, source: source) }
             DetailAction.playFromBeginning(shown, model: model, source: source)?.menuButton
-            flags.action(.played, for: shown, model: model).menuButton
+            if !model.isOffline { flags.action(.played, for: shown, model: model).menuButton }
             ForEach(model.downloads.actions(for: episode)) { $0.menuButton }
         }
         .onChange(of: episode) { flags.settle(with: $1) }

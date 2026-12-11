@@ -7,6 +7,8 @@ import UIKit
 
 /// The items kept for offline playback, the queue fetching more, and the progress made offline waiting for the
 /// server. One download runs at a time, so a transcode has the server to itself and the queue reads in order.
+/// Everything is fetched by background download tasks, which go on while the device sleeps: an original in one,
+/// a transcode one segment after another, each started as the last lands, even from a background launch.
 @MainActor
 @Observable
 public final class Downloads {
@@ -14,8 +16,6 @@ public final class Downloads {
     public static let sessionIdentifier = "sh.dunkirk.imbue.downloads"
     /// The share of an item after which it counts as watched, as Jellyfin's default.
     static let playedFraction = 0.9
-    /// Jellyfin won't start a transcode in an item's last 5 s, so a resume past this is as good as done.
-    static let tailSeconds: TimeInterval = 6
 
     public private(set) var downloads: [Download] = []
     public private(set) var keptSeries: Set<Item.ID> = []
@@ -24,10 +24,12 @@ public final class Downloads {
     }
     /// Whether the server lets this user fetch original files. Nil until known; nothing starts before then.
     public private(set) var canDownloadOriginals: Bool?
+    /// How many episodes the last season download left out for want of space.
+    public private(set) var lastSkippedForSpace = 0
 
     /// The download in flight; its task is nil while it is still being prepared.
     private struct Active {
-        enum Stop { case pause, delete, suspend }
+        enum Stop { case pause, delete }
 
         let id: Item.ID
         var task: URLSessionTask?
@@ -40,17 +42,16 @@ public final class Downloads {
     @ObservationIgnored private var active: Active?
     /// False until a relaunch has found the background tasks still running, so none is started twice.
     @ObservationIgnored private var reattached = false
-    @ObservationIgnored private var isInBackground = false
-    @ObservationIgnored private var lastSave = Date.distantPast
+    /// The latest start of a download, which a background launch waits for before the app is suspended again.
+    @ObservationIgnored private var starting: Task<Void, Never>?
+    @ObservationIgnored private var metering: Task<Void, Never>?
     @ObservationIgnored private var backgroundEventsDelivered = false
     @ObservationIgnored private var backgroundEventWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private let storage: DownloadStorage
     @ObservationIgnored private let transfers: Transfers
-    @ObservationIgnored private let background: URLSession
-    @ObservationIgnored private let foreground: URLSession
+    @ObservationIgnored private let session: URLSession
     #if canImport(UIKit)
-    @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var observer: NSObjectProtocol?
     #endif
 
     public convenience init() {
@@ -60,31 +61,28 @@ public final class Downloads {
     init(storage: DownloadStorage, sessionIdentifier: String) {
         self.storage = storage
         transfers = Transfers(storage: storage)
-        let backgroundConfiguration = URLSessionConfiguration.background(withIdentifier: sessionIdentifier)
-        backgroundConfiguration.sessionSendsLaunchEvents = true
-        background = URLSession(configuration: backgroundConfiguration, delegate: transfers, delegateQueue: nil)
-        let foregroundConfiguration = URLSessionConfiguration.default
-        foregroundConfiguration.waitsForConnectivity = true
-        foregroundConfiguration.urlCache = nil
-        foreground = URLSession(configuration: foregroundConfiguration, delegate: transfers, delegateQueue: nil)
+        let configuration = URLSessionConfiguration.background(withIdentifier: sessionIdentifier)
+        configuration.sessionSendsLaunchEvents = true
+        // Jellyfin answers a segment only once the next is transcoded too: two minutes of media, or more on a slow server.
+        configuration.timeoutIntervalForRequest = 600
+        session = URLSession(configuration: configuration, delegate: transfers, delegateQueue: nil)
 
         let index = storage.load()
         downloads = index.downloads.map { download in
             var download = download
-            if case .downloading = download.state, download.plan?.isOriginal != true { download.state = .queued }
+            // A transcode begun by a version that streamed it whole starts over, as segments.
+            if download.state != .completed, download.plan?.isOriginal == false, download.transcode == nil { download.plan = nil }
             return download
         }
         unsynced = index.unsynced
         keptSeries = index.keptSeries
         markMissing()
 
+        // Events wait for the running tasks to be found, so a relaunch knows whose they are.
         let events = transfers.events
-        Task { [weak self] in
+        Task { [weak self, session] in
+            self?.reattach(await session.allTasks)
             for await event in events { self?.handle(event) }
-        }
-        Task { [weak self] in
-            guard let tasks = await self?.background.allTasks else { return }
-            self?.reattach(tasks)
         }
         observeLifecycle()
     }
@@ -97,6 +95,23 @@ public final class Downloads {
 
     /// Bytes every download takes on disk, finished or partial.
     public var totalBytes: Int64 { downloads.reduce(0) { $0 + $1.bytesOnDisk } }
+
+    /// Free space on the device for things the user asked for.
+    public var availableCapacity: Int64? { storage.volume().available }
+
+    /// The most downloads may take in all: the storage limit, within the device, short of the reserve when automatic.
+    public var effectiveLimit: Int64? { budget.effectiveLimit }
+
+    /// Whether `bytes` more fit beside the downloads here and on their way, deleting watched ones if need be.
+    public func fits(_ bytes: Int64) -> Bool { budget.fits(bytes) }
+
+    /// The best quality, from the original down, whose download of `item` would fit; nil when none would. The
+    /// original counts only for a user who may download it, and only with a known size.
+    public func largestQualityThatFits(_ item: Item) -> DownloadQuality? {
+        DownloadQuality.allCases.first { quality in
+            (quality != .original || canDownloadOriginals == true) && estimatedBytes(of: item, quality: quality).map(fits) == true
+        }
+    }
 
     /// What downloading `item` at `quality` (the default when nil) would fetch, for showing its size before
     /// starting. Nil when the item carries no media sources, as browse lists don't; a detail item does.
@@ -111,11 +126,19 @@ public final class Downloads {
     public func estimatedBytes(of episodes: [Item], quality: DownloadQuality) -> Int64? {
         var total: Int64 = 0
         for episode in episodes where self[episode.id] == nil {
-            let bytes = plan(for: episode, quality: quality)?.estimatedBytes ?? episode.runtime.flatMap(quality.estimatedBytes)
-            guard let bytes else { return nil }
+            guard let bytes = estimatedBytes(of: episode, quality: quality) else { return nil }
             total += bytes
         }
         return total
+    }
+
+    private func estimatedBytes(of item: Item, quality: DownloadQuality) -> Int64? {
+        plan(for: item, quality: quality)?.estimatedBytes ?? item.runtime.flatMap(quality.estimatedBytes)
+    }
+
+    private var budget: StorageBudget {
+        let volume = storage.volume()
+        return StorageBudget(limit: settings.storageLimit, available: volume.available, capacity: volume.capacity, downloads: downloads)
     }
 
     /// How many of `episodes` are downloaded or on their way, read off the store.
@@ -153,7 +176,7 @@ public final class Downloads {
         update(id) { download in
             if download.state == .missing {
                 download.plan = nil
-                download.checkpoint = TranscodeCheckpoint()
+                download.transcode = nil
             }
             download.state = .queued
         }
@@ -241,44 +264,54 @@ public final class Downloads {
     }
 
     /// For the app's `.backgroundTask(.urlSession(Downloads.sessionIdentifier))`: returns once the system has
-    /// delivered the background session's events and they are handled.
+    /// delivered the background session's events and they are handled, the next transfer started included.
     public func handleBackgroundEvents() async {
-        guard !backgroundEventsDelivered else {
+        if backgroundEventsDelivered {
             backgroundEventsDelivered = false
-            return
+        } else {
+            await withCheckedContinuation { backgroundEventWaiters.append($0) }
         }
-        await withCheckedContinuation { backgroundEventWaiters.append($0) }
+        await starting?.value
     }
 
     // MARK: queue
 
-    /// Adds the playable ones of `new` not already here, then saves once and starts the queue.
+    /// Adds the playable ones of `new` not already here, in order until one won't fit, then saves once and starts the queue.
     private func enqueue(_ new: [Download]) {
         let new = new.filter { $0.item.type.isPlayable && self[$0.id] == nil }
-        guard !new.isEmpty else { return }
-        downloads += new
+        var fitting: [Download] = []
+        var planned: Int64 = 0
+        for download in new {
+            planned += download.remainingBytes
+            guard fits(planned) else { break }
+            fitting.append(download)
+        }
+        lastSkippedForSpace = new.count - fitting.count
+        guard !fitting.isEmpty else { return }
+        downloads += fitting
         save()
         pump()
     }
 
-    /// Starts the next queued download if none is running. In the background only a prepared original can
-    /// start, as a background task; anything else waits for the app to come back.
+    /// Starts the next queued download if none is running. One not yet prepared waits to know whether originals are allowed.
     private func pump() {
-        guard active == nil, reattached, let client, let canDownloadOriginals else { return }
-        guard let next = downloads.first(where: { $0.state == .queued && (!isInBackground || $0.plan?.isOriginal == true) }) else { return }
+        guard active == nil, reattached, let client,
+              let next = downloads.first(where: { $0.state == .queued && ($0.plan != nil || canDownloadOriginals != nil) }) else { return }
         let id = next.id
-        active = Active(id: id, startProgress: next.progress ?? next.transcodedFraction)
-        update(id) { $0.state = .downloading(progress: $0.transcodedFraction) }
-        Task {
+        active = Active(id: id, startProgress: next.fetchedFraction)
+        update(id) { $0.state = .downloading(progress: $0.fetchedFraction) }
+        startMetering()
+        starting = Task {
             do {
-                if self[id]?.plan == nil { try await prepare(id, client: client, canDownloadOriginals: canDownloadOriginals) }
-                guard active?.id == id, active?.stop == nil, let download = self[id] else {
+                if self[id]?.plan == nil { try await prepare(id, client: client, canDownloadOriginals: canDownloadOriginals ?? false) }
+                // A landed segment heard of meanwhile may have started the next already.
+                guard active?.id == id, active?.stop == nil, active?.task == nil, let download = self[id] else {
                     if self[id] == nil { storage.remove(id) }
                     return
                 }
                 try makeRoom(for: download)
                 active?.task = try launch(download, client: client)
-                if active?.task == nil { finish(id, .completed) }
+                if active?.task == nil { finish(id, file: download.fileName, .completed) }
             } catch {
                 guard active?.id == id else { return }
                 active = nil
@@ -289,7 +322,8 @@ public final class Downloads {
         }
     }
 
-    /// Fetches what the download needs besides the media: the full item, its plan, segments, artwork and text subtitles.
+    /// Fetches what the download needs besides the media: the full item, its plan, a transcode's playlist,
+    /// segments, artwork and text subtitles.
     private func prepare(_ id: Item.ID, client: JellyfinClient, canDownloadOriginals: Bool) async throws {
         guard let asked = self[id] else { return }
         let item = try await client.item(id)
@@ -300,6 +334,7 @@ public final class Downloads {
 
         // An original carries its embedded subtitles; a transcode keeps none, so every text one comes as a file.
         let texts = source.streams(.subtitle).filter { !$0.isBitmapSubtitle && (plan.isOriginal ? $0.isExternal == true : true) }
+        async let transcode = Self.segmentedTranscode(of: plan, id: id, client: client)
         async let segments = (try? client.mediaSegments(for: id)) ?? []
         async let artwork: Void = saveArtwork(of: item, client: client)
         let saved = await Self.fetch(texts.map { (client.subtitleURL(id, source: source.id, stream: $0.index), "subtitle-\($0.index).vtt") },
@@ -322,9 +357,11 @@ public final class Downloads {
         let container = source.container?.split(separator: ",").first.map(String.init) ?? "mkv"
         let segmentList = await segments
         await artwork
+        let segmented = try await transcode
         update(id) { download in
             download.item = item
             download.plan = plan
+            download.transcode = segmented
             download.mediaSource = file
             download.fileName = "media." + (plan.isOriginal ? container : "mp4")
             download.sidecars = sidecars
@@ -333,24 +370,35 @@ public final class Downloads {
         save()
     }
 
-    /// Starts the media transfer, or returns nil when a transcode already covers all but the tail Jellyfin won't start in.
+    /// Starts the media transfer: the original, or a transcode's next segment once those here are in its file. Nil
+    /// when a transcode's file is whole.
     private func launch(_ download: Download, client: JellyfinClient) throws -> URLSessionTask? {
         guard let plan = download.plan else { throw DownloadError.noMedia }
-        switch plan.fetch {
-        case .original:
+        let task: URLSessionDownloadTask
+        let file: String
+        if plan.isOriginal {
             let resumeData = try? Data(contentsOf: storage.resumeData(download.id))
-            let task = resumeData.map { background.downloadTask(withResumeData: $0) }
-                ?? background.downloadTask(with: request(client.downloadURL(download.id), client: client))
-            task.taskDescription = Transfers.describe(download.id, file: download.fileName)
-            task.resume()
-            return task
-        case .transcode(let transcode):
-            let start = download.checkpoint.resumeTime
-            if download.checkpoint.length > 0, let runtime = download.item.runtime, start > runtime - Self.tailSeconds { return nil }
-            let url = client.transcodeURL(download.id, source: plan.mediaSourceID, transcode, from: start)
-            return try transfers.startTranscode(request(url, client: client), id: download.id, file: download.fileName,
-                                                from: download.checkpoint, in: foreground)
+            task = resumeData.map { session.downloadTask(withResumeData: $0) }
+                ?? session.downloadTask(with: request(client.downloadURL(download.id), client: client))
+            file = download.fileName
+        } else {
+            guard var transcode = download.transcode else { throw DownloadError.unreadablePlaylist }
+            let id = download.id
+            transcode.forgetMissing { storage.exists(storage.file(id, SegmentedTranscode.file($0))) }
+            try transcode.append(into: storage.file(id, download.fileName)) { storage.file(id, SegmentedTranscode.file($0)) }
+            update(id) { download in
+                download.transcode = transcode
+                download.bytesOnDisk = transcode.receivedBytes
+            }
+            save()
+            guard let part = transcode.next else { return nil }
+            guard let url = client.transcodeSegmentURL(id, uri: transcode.parts[part].uri) else { throw DownloadError.unreadablePlaylist }
+            task = session.downloadTask(with: request(url, client: client))
+            file = SegmentedTranscode.file(part)
         }
+        task.taskDescription = Transfers.describe(download.id, file: file)
+        task.resume()
+        return task
     }
 
     private func request(_ url: URL, client: JellyfinClient) -> URLRequest {
@@ -364,13 +412,10 @@ public final class Downloads {
 
     /// Deletes watched downloads, oldest first, until this one fits under the storage limit and on the disk.
     private func makeRoom(for download: Download) throws {
-        let needed = max(0, (download.plan?.estimatedBytes ?? 0) - download.bytesOnDisk)
-        if let free = storage.freeBytes, free < needed { throw DownloadError.noSpace }
-        guard let limit = settings.storageLimit else { return }
-        guard let evicted = Download.evictions(from: downloads.filter { $0.id != download.id }, needed: needed, limit: limit) else {
-            throw DownloadError.overStorageLimit
+        guard let evicted = budget.evictions(for: download.remainingBytes) else {
+            throw settings.storageLimit == .unlimited ? DownloadError.noSpace : DownloadError.overStorageLimit
         }
-        evicted.forEach(delete)
+        delete(evicted)
     }
 
     private func stopActive(_ stop: Active.Stop) {
@@ -384,8 +429,8 @@ public final class Downloads {
             return pump()
         }
         active?.stop = stop
-        if let download = task as? URLSessionDownloadTask, stop != .delete {
-            let file = storage.resumeData(Transfers.id(of: task) ?? "")
+        if stop == .pause, let id = active?.id, self[id]?.plan?.isOriginal == true, let download = task as? URLSessionDownloadTask {
+            let file = storage.resumeData(id)
             download.cancel(byProducingResumeData: { try? $0?.write(to: file) })
         } else {
             task.cancel()
@@ -396,19 +441,8 @@ public final class Downloads {
 
     private func handle(_ event: TransferEvent) {
         switch event {
-        case .progress(let id, let fraction):
-            guard self[id]?.progress != nil else { return }
-            update(id) { $0.state = .downloading(progress: fraction) }
-        case .checkpoint(let id, let checkpoint):
-            guard self[id] != nil else { return }
-            update(id) { download in
-                download.checkpoint = checkpoint
-                download.bytesOnDisk = Int64(checkpoint.length)
-                if download.progress != nil { download.state = .downloading(progress: download.transcodedFraction) }
-            }
-            if Date.now.timeIntervalSince(lastSave) > 5 { save() }
-        case .finished(let id, let outcome):
-            finish(id, outcome)
+        case .finished(let id, let file, let outcome):
+            finish(id, file: file, outcome)
         case .backgroundEventsDelivered:
             if backgroundEventWaiters.isEmpty { backgroundEventsDelivered = true }
             backgroundEventWaiters.forEach { $0.resume() }
@@ -416,45 +450,52 @@ public final class Downloads {
         }
     }
 
-    private func finish(_ id: Item.ID, _ outcome: TransferOutcome) {
-        let mine = active?.id == id ? active : nil
-        if mine != nil { active = nil }
-        guard mine != nil || self[id]?.progress != nil else { return pump() }
-        switch (mine?.stop, outcome) {
+    private func finish(_ id: Item.ID, file: String, _ outcome: TransferOutcome) {
+        // A relaunch may hear of a finished task it didn't find running; with nothing else in flight, that is the one.
+        if active == nil, outcome == .completed, let download = self[id], download.state == .queued || download.progress != nil {
+            active = Active(id: id, startProgress: download.fetchedFraction)
+            update(id) { $0.state = .downloading(progress: $0.fetchedFraction) }
+            startMetering()
+        }
+        guard let mine = active, mine.id == id else { return pump() }
+        transfers.forget(mine.task)
+        update(id) { $0.inFlightBytes = 0 }
+        var outcome = outcome
+        if mine.stop == nil, outcome == .completed, let part = SegmentedTranscode.part(of: file) {
+            do {
+                if try advance(id, landed: part) { return }
+            } catch {
+                outcome = .interrupted(error.localizedDescription)
+            }
+        }
+        active = nil
+        switch (mine.stop, outcome) {
         case (.delete, _):
             storage.remove(id)
         case (.pause, _):
             update(id) { $0.state = .paused }
-        case (.suspend, _):
-            update(id) { $0.state = .queued }
-        case (nil, .completed) where endedEarly(id):
-            fallthrough
-        case (nil, .interrupted):
-            // Progress made means the link, not the item, is the trouble: go again from where it got to.
-            let moved = (self[id]?.progress ?? 0) > (mine?.startProgress ?? 1)
-            update(id) { $0.state = moved ? .queued : .failed(outcome.reason) }
         case (nil, .completed):
             complete(id)
+        case (nil, .interrupted(let reason)):
+            // Progress made means the link, not the item, is the trouble: go again from where it got to.
+            let moved = (self[id]?.progress ?? 0) > mine.startProgress
+            update(id) { $0.state = moved ? .queued : .failed(reason) }
         case (nil, .unusable(let reason)):
             try? FileManager.default.removeItem(at: storage.resumeData(id))
-            update(id) { download in
-                download.checkpoint = TranscodeCheckpoint()
-                download.bytesOnDisk = 0
-                download.state = .failed(reason)
-            }
+            update(id) { $0.state = .failed(reason) }
         }
         save()
         pump()
-        #if canImport(UIKit)
-        // In the background nothing but an original, which needs no app time, can have started.
-        if isInBackground { endBackgroundTime() }
-        #endif
     }
 
-    /// A transcode the server ended cleanly but before the item's tail, which counts as interrupted.
-    private func endedEarly(_ id: Item.ID) -> Bool {
-        guard let download = self[id], download.plan?.isOriginal == false, let runtime = download.item.runtime else { return false }
-        return download.checkpoint.resumeTime < runtime - Self.tailSeconds
+    /// Takes in a transcode's landed segment and starts the next; false once the file is whole.
+    private func advance(_ id: Item.ID, landed part: Int) throws -> Bool {
+        guard var download = self[id], download.transcode != nil else { throw DownloadError.unreadablePlaylist }
+        guard let client else { throw URLError(.userAuthenticationRequired) }
+        download.transcode?.landed(part, bytes: storage.fileSize(storage.file(id, SegmentedTranscode.file(part))))
+        update(id) { $0.transcode = download.transcode }
+        active?.task = try launch(download, client: client)
+        return active?.task != nil
     }
 
     private func complete(_ id: Item.ID) {
@@ -504,6 +545,7 @@ public final class Downloads {
         for task in running.dropFirst() { task.cancel() }
         if let task = running.first, let id = Transfers.id(of: task), self[id] != nil {
             active = Active(id: id, task: task, startProgress: self[id]?.progress ?? 0)
+            startMetering()
         }
         for download in downloads where download.progress != nil && download.id != active?.id {
             update(download.id) { $0.state = .queued }
@@ -527,7 +569,6 @@ public final class Downloads {
     }
 
     private func save() {
-        lastSave = .now
         storage.save(DownloadIndex(downloads: downloads, unsynced: unsynced, keptSeries: keptSeries))
     }
 
@@ -538,16 +579,19 @@ public final class Downloads {
         _ = await Self.fetch(urls, into: storage.folder(item.id), headers: [:])
     }
 
+    /// A transcode's segments, read off its playlist; nil for an original.
+    private nonisolated static func segmentedTranscode(of plan: DownloadPlan, id: Item.ID, client: JellyfinClient) async throws -> SegmentedTranscode? {
+        guard case .transcode(let transcode) = plan.fetch else { return nil }
+        let url = client.transcodePlaylistURL(id, source: plan.mediaSourceID, transcode, segmentLength: SegmentedTranscode.segmentLength)
+        return try SegmentedTranscode(playlist: String(decoding: try await data(url, headers: client.headers), as: UTF8.self))
+    }
+
     /// Small files fetched at once into the item's folder; returns the names that arrived.
     private nonisolated static func fetch(_ files: [(URL, String)], into folder: URL, headers: [String: String]) async -> Set<String> {
         await withTaskGroup(of: String?.self) { group in
             for (url, name) in files {
-                var request = URLRequest(url: url)
-                headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
                 group.addTask {
-                    guard let (data, response) = try? await URLSession.shared.data(for: request),
-                          (response as? HTTPURLResponse)?.statusCode == 200,
-                          (try? data.write(to: folder.appending(path: name))) != nil else { return nil }
+                    guard let data = try? await data(url, headers: headers), (try? data.write(to: folder.appending(path: name))) != nil else { return nil }
                     return name
                 }
             }
@@ -557,46 +601,52 @@ public final class Downloads {
         }
     }
 
-    // MARK: lifecycle
-
-    /// A running transcode gets the background time iOS allows, then stops at its last whole fragment until the app returns.
-    private func observeLifecycle() {
-        #if canImport(UIKit)
-        isInBackground = UIApplication.shared.applicationState == .background
-        let center = NotificationCenter.default
-        observers = [
-            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.enterBackground() }
-            },
-            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.enterForeground() }
-            },
-        ]
-        #endif
+    private nonisolated static func data(_ url: URL, headers: [String: String]) async throws -> Data {
+        var request = URLRequest(url: url)
+        headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw JellyfinError.http(status: status, body: "") }
+        return data
     }
 
-    #if canImport(UIKit)
-    private func enterBackground() {
-        isInBackground = true
-        guard let active, self[active.id]?.plan?.isOriginal == false else { return }
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Transcode download") { [weak self] in
-            MainActor.assumeIsolated { self?.endBackgroundTime() }
+    // MARK: progress
+
+    /// Publishes the running transfer's bytes and speed a few times a second, for as long as one runs.
+    private func startMetering() {
+        guard metering == nil else { return }
+        metering = Task { [weak self] in
+            var meter = (id: Item.ID?.none, TransferMeter())
+            while let self, let active = self.active {
+                if meter.id != active.id {
+                    if let id = meter.id { self.update(id) { $0.clearSpeed() } }
+                    meter = (active.id, TransferMeter())
+                }
+                let now = Date.now
+                let written = transfers.bytesWritten(active.task)
+                self.update(active.id) { download in
+                    download.inFlightBytes = written
+                    meter.1.record(download.bytesReceived, at: now)
+                    download.bytesPerSecond = meter.1.speed(at: now)
+                    download.averageBytesPerSecond = meter.1.average
+                    if download.progress != nil { download.state = .downloading(progress: download.fetchedFraction) }
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            if let id = meter.id { self?.update(id) { $0.clearSpeed() } }
+            self?.metering = nil
         }
     }
 
-    private func enterForeground() {
-        isInBackground = false
-        endBackgroundTime()
-        refresh()
-    }
+    // MARK: lifecycle
 
-    private func endBackgroundTime() {
-        if isInBackground, let id = active?.id, self[id]?.plan?.isOriginal == false { stopActive(.suspend) }
-        guard backgroundTask != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTask)
-        backgroundTask = .invalid
+    private func observeLifecycle() {
+        #if canImport(UIKit)
+        observer = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        #endif
     }
-    #endif
 }
 
 extension Download.State {

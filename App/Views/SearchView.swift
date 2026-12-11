@@ -2,12 +2,13 @@ import ServerKit
 import SwiftUI
 
 /// Search that matches anywhere (titles, shows, overviews, genres, years) and forgives typos. Before
-/// typing it offers genres to tap and a few rows to browse, so the tab is never a blank page.
+/// typing it offers genres to tap and a few rows to browse, so the tab is never a blank page. Offline it
+/// searches the downloads.
 struct SearchView: View {
     @State private var query = ""
 
     var body: some View {
-        Loader(refreshable: true) { Catalog(index: try await $0.searchIndex()) } content: { catalog in
+        Loader(refreshable: true) { Catalog(index: try await $0.searchIndex()) } offline: { Catalog(index: $0.searchIndex) } content: { catalog in
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 Suggestions(catalog: catalog) { query = $0 }
             } else {
@@ -19,6 +20,7 @@ struct SearchView: View {
         #else
         .searchable(text: $query, prompt: "Titles, plots, genres, years")
         #endif
+        .offlineBanner()
         .navigationTitle("Search")
         .imbueScreen()
         .itemDestinations()

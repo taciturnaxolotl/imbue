@@ -5,10 +5,14 @@ import Testing
 
 @MainActor
 @Suite struct DownloadsTests {
-    let storage: DownloadStorage = {
+    static let gb: Int64 = 1_000_000_000
+
+    let storage = Self.storage(available: 100 * gb, capacity: 500 * gb)
+
+    static func storage(available: Int64, capacity: Int64) -> DownloadStorage {
         let root = URL.temporaryDirectory.appending(path: "downloads-\(UUID().uuidString)", directoryHint: .isDirectory)
-        return DownloadStorage(root: root, index: root.appending(path: "index.json"))
-    }()
+        return DownloadStorage(root: root, index: root.appending(path: "index.json")) { .init(available: available, capacity: capacity) }
+    }
 
     func completed(_ id: String, runtime: TimeInterval = 1000) throws -> Download {
         var item = Item(id: id, name: id, type: .movie)
@@ -23,12 +27,14 @@ import Testing
         return download
     }
 
-    func store() -> Downloads { Downloads(storage: storage, sessionIdentifier: "imbue-tests-\(UUID().uuidString)") }
+    func store(_ storage: DownloadStorage? = nil) -> Downloads {
+        Downloads(storage: storage ?? self.storage, sessionIdentifier: "imbue-tests-\(UUID().uuidString)")
+    }
 
     @Test func indexRoundTrips() throws {
         defer { try? FileManager.default.removeItem(at: storage.root) }
         var download = try completed("a")
-        download.checkpoint = TranscodeCheckpoint(length: 42, nextSequence: 3, tracks: [FMP4.Track(id: 1, timescale: 24000, isVideo: true, end: 99)])
+        download.transcode = try SegmentedTranscode(playlist: SegmentedTranscodeTests.playlist)
         download.segments = try JSONDecoder().decode([MediaSegment].self, from: Data(#"[{"id":"s","type":"Intro","startTicks":0,"endTicks":10}]"#.utf8))
         let index = DownloadIndex(downloads: [download], unsynced: ["a": .init(position: 12, played: false)], keptSeries: ["show"])
         storage.save(index)
@@ -38,15 +44,57 @@ import Testing
         #expect(loaded.keptSeries == ["show"])
     }
 
-    @Test func loadingMarksPurgedFilesMissingAndRequeuesTranscodes() throws {
+    @Test func loadingMarksPurgedFilesMissingAndRestartsTranscodesBegunWhole() throws {
         defer { try? FileManager.default.removeItem(at: storage.root) }
-        var running = try completed("running")
-        running.state = .downloading(progress: 0.4)
-        running.plan = DownloadPlan(.medium, source: try source(bitrate: 8_000_000), runtime: 1000, canDownloadOriginal: true)
-        storage.save(DownloadIndex(downloads: [try completed("purged"), running]))
+        let transcodePlan = DownloadPlan(.medium, source: try source(bitrate: 8_000_000), runtime: 1000, canDownloadOriginal: true)
+        var whole = try completed("whole")
+        whole.state = .paused
+        whole.plan = transcodePlan
+        var segmented = try completed("segmented")
+        segmented.state = .paused
+        segmented.plan = transcodePlan
+        segmented.transcode = try SegmentedTranscode(playlist: SegmentedTranscodeTests.playlist)
+        storage.save(DownloadIndex(downloads: [try completed("purged"), whole, segmented]))
         let downloads = store()
         #expect(downloads["purged"]?.state == .missing)
-        #expect(downloads["running"]?.state == .queued)
+        #expect(downloads["whole"]?.plan == nil)
+        #expect(downloads["segmented"]?.plan != nil)
+    }
+
+    @Test func reportsBytesAndTimeLeft() throws {
+        var download = try completed("a")
+        download.state = .downloading(progress: 0)
+        download.transcode = try SegmentedTranscode(playlist: SegmentedTranscodeTests.playlist)
+        download.transcode?.landed(0, bytes: 1000)
+        download.transcode?.landed(1, bytes: 6_000_000)
+        download.inFlightBytes = 500_000
+        #expect(download.bytesReceived == 6_501_000)
+        #expect(download.expectedBytes == download.transcode?.expectedBytes)
+        #expect(download.timeRemaining == nil)
+        download.averageBytesPerSecond = 1_000_000
+        let left = try #require(download.timeRemaining)
+        #expect(abs(left - Double(download.expectedBytes! - 6_501_000) / 1_000_000) < 0.001)
+        download.state = .completed
+        download.bytesOnDisk = 12_000_000
+        #expect(download.bytesReceived == 12_000_000 && download.expectedBytes == 12_000_000)
+    }
+
+    @Test func fitsAndPicksTheBestQualityThatFits() throws {
+        defer { try? FileManager.default.removeItem(at: storage.root) }
+        // 10 GB free on a 64 GB device keeps 6.4 GB back: 3.6 GB to spend.
+        let downloads = store(Self.storage(available: 10 * Self.gb, capacity: 64 * Self.gb))
+        #expect(downloads.availableCapacity == 10 * Self.gb)
+        #expect(downloads.effectiveLimit == 3_600_000_000)
+        #expect(downloads.fits(3_600_000_000))
+        #expect(!downloads.fits(3_600_000_001))
+
+        // Two hours: high is about 5.5 GB, medium 2.8 GB.
+        var movie = Item(id: "m", name: "m", type: .movie)
+        movie.runTimeTicks = 7200 * 10_000_000
+        #expect(downloads.largestQualityThatFits(movie) == .medium)
+        movie.runTimeTicks = 600 * 10_000_000
+        movie.mediaSources = [try source(bitrate: 1_000_000)]
+        #expect(downloads.largestQualityThatFits(movie) == .high)
     }
 
     @Test func playsTheFileWithItsSidecarsFromTheOfflinePosition() throws {
@@ -112,6 +160,19 @@ import Testing
         #expect(downloads.state(of: season).isEmpty)
     }
 
+    @Test func seasonDownloadStopsAtTheFirstEpisodeThatWontFit() throws {
+        defer { try? FileManager.default.removeItem(at: storage.root) }
+        // 3.6 GB to spend, and medium hours of about 1.4 GB each.
+        let downloads = store(Self.storage(available: 10 * Self.gb, capacity: 64 * Self.gb))
+        let season = (1...4).map { episode("e\($0)", number: $0, runtime: 3600) }
+        downloads.download(season, quality: .medium)
+        #expect(downloads.downloads.map(\.id) == ["e1", "e2"])
+        #expect(downloads.lastSkippedForSpace == 2)
+        downloads.download(season, quality: .travel)
+        #expect(downloads.lastSkippedForSpace == 1)
+        #expect(downloads.downloads.map(\.id) == ["e1", "e2", "e3"])
+    }
+
     @Test func seasonEstimateCountsOnlyWhatIsMissing() throws {
         defer { try? FileManager.default.removeItem(at: storage.root) }
         var done = try completed("e1")
@@ -136,7 +197,7 @@ import Testing
         defaults.set(Data(#"{"quality":"travel","storageLimit":1000}"#.utf8), forKey: DownloadSettings.defaultsKey)
         let settings = DownloadSettings.load(from: defaults)
         #expect(settings.quality == .travel)
-        #expect(settings.storageLimit == 1000)
+        #expect(settings.storageLimit == .gigabytes(1))
         #expect(settings.keptEpisodes == 3)
         #expect(!settings.allowsCellular)
     }

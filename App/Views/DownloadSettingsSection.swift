@@ -5,7 +5,7 @@ import SwiftUI
 struct DownloadSettingsSection: View {
     @Environment(AppModel.self) private var model
     @State private var confirmingRemoval = false
-    private let limits: [Int64] = [5, 10, 25, 50, 100]
+    private let limits = [5, 10, 25, 50, 100]
 
     var body: some View {
         @Bindable var downloads = model.downloads
@@ -24,8 +24,9 @@ struct DownloadSettingsSection: View {
             Toggle("Download over cellular", isOn: $downloads.settings.allowsCellular)
             #endif
             Picker("Storage limit", selection: $downloads.settings.storageLimit) {
-                Text("No limit").tag(Int64?.none)
-                ForEach(limits, id: \.self) { Text("\($0) GB").tag(Int64?.some($0 * 1_000_000_000)) }
+                Text("Automatic").tag(StorageLimit.automatic)
+                Text("Unlimited").tag(StorageLimit.unlimited)
+                ForEach(sizes(including: downloads.settings.storageLimit), id: \.self) { Text("\($0) GB").tag(StorageLimit.gigabytes($0)) }
             }
             Picker("Episodes to keep", selection: $downloads.settings.keptEpisodes) {
                 ForEach([1, 2, 3, 5, 10], id: \.self) { Text("\($0)").tag($0) }
@@ -33,10 +34,11 @@ struct DownloadSettingsSection: View {
         } header: {
             Text("Downloads")
         } footer: {
-            Text("A smaller quality fetches the original instead when that is no bigger. At the storage limit, watched downloads are removed to make room. Shows set to keep episodes downloaded hold this many unwatched ones.")
+            Text("A smaller quality fetches the original instead when that is no bigger. Automatic keeps a tenth of the device, and at least 5 GB, free. At the limit, watched downloads are removed to make room. Shows set to keep episodes downloaded hold this many unwatched ones.")
         }
         Section {
-            StorageUsage()
+            StorageBar()
+            NavigationLink("Manage Downloads", value: Shelf.downloads)
             Button("Remove All Downloads", role: .destructive) { confirmingRemoval = true }
                 .disabled(downloads.downloads.isEmpty)
                 .confirmationDialog("Remove all downloads?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
@@ -45,5 +47,11 @@ struct DownloadSettingsSection: View {
                     Text("Shows stop keeping episodes downloaded too.")
                 }
         }
+    }
+
+    /// The offered sizes, and a size saved before they were offered.
+    private func sizes(including limit: StorageLimit) -> [Int] {
+        guard case .gigabytes(let saved) = limit, !limits.contains(saved) else { return limits }
+        return (limits + [saved]).sorted()
     }
 }

@@ -5,7 +5,7 @@ struct ItemDetailView: View {
     let item: Item
 
     var body: some View {
-        Loader { try await $0.detail(for: item) } content: { DetailContent(detail: $0) }
+        Loader { try await $0.detail(for: item) } offline: { $0.detail(for: item) } content: { DetailContent(detail: $0) }
             .imbueScreen()
             .detailBarStyle()
     }
@@ -61,12 +61,14 @@ private struct DetailContent: View {
             barOpacity = new.bar
         }
         .onChange(of: detail.item) { flags.settle(with: $1) }
-        .detailChrome(title: compactTitle, barOpacity: barOpacity,
-                      actions: actions + model.downloads.actions(for: item, episodes: detail.episodes), webURL: client.webURL(for: item))
+        .detailChrome(title: compactTitle, barOpacity: barOpacity, actions: actions + model.downloads.actions(for: item, episodes: detail.episodes),
+                      webURL: model.isOffline ? nil : client.webURL(for: item))
     }
 
     @ViewBuilder private var episodes: some View {
         switch item.type {
+        case .series where model.isOffline:
+            DownloadedSeasons(episodes: detail.episodes)
         case .series:
             SeasonsAndEpisodes(seriesID: item.id, seasons: detail.seasons, initialSeasonID: detail.nextEpisode?.seasonID)
         case .season:
@@ -81,10 +83,12 @@ private struct DetailContent: View {
         var bar: Double
     }
 
-    /// Only the actions that apply to this item, in the order they appear.
+    /// Only the actions that apply to this item, in the order they appear; offline, those that need no server.
     private var actions: [DetailAction] {
+        let restart = DetailAction.playFromBeginning(item, model: model, source: "detail-\(item.id)")
+        guard !model.isOffline else { return restart.map { [$0] } ?? [] }
         var actions = [flags.action(.played, for: item, model: model), flags.action(.favorite, for: item, model: model)]
-        if let restart = DetailAction.playFromBeginning(item, model: model, source: "detail-\(item.id)") { actions.append(restart) }
+        if let restart { actions.append(restart) }
         if Platform.opensLinks, let trailer = item.remoteTrailers?.lazy.compactMap({ $0.url.flatMap(URL.init(string:)) }).first {
             actions.append(DetailAction(title: "Watch Trailer", symbol: "film") { openURL(trailer) })
         }

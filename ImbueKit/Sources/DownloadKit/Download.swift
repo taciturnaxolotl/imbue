@@ -30,6 +30,8 @@ public struct Download: Codable, Sendable, Identifiable, Hashable {
     public internal(set) var plan: DownloadPlan?
     public internal(set) var bytesOnDisk: Int64 = 0
     public let addedAt: Date
+    /// Smoothed transfer speed over a few seconds; nil when nothing is arriving.
+    public internal(set) var bytesPerSecond: Double?
 
     let audio: Int?
     let burnInSubtitle: Int?
@@ -38,7 +40,17 @@ public struct Download: Codable, Sendable, Identifiable, Hashable {
     var fileName = "media"
     var sidecars: [Sidecar] = []
     var segments: [MediaSegment] = []
-    var checkpoint = TranscodeCheckpoint()
+    /// A transcode's segments, once its playlist is read.
+    var transcode: SegmentedTranscode?
+    /// What the transfer in flight has fetched: all of an original so far, or the segment arriving.
+    var inFlightBytes: Int64 = 0
+    /// Transfer speed over the last minute, waits for the server included.
+    var averageBytesPerSecond: Double?
+
+    /// The transfer's live figures are left out: they are measured afresh each launch.
+    enum CodingKeys: String, CodingKey {
+        case item, quality, state, plan, bytesOnDisk, addedAt, audio, burnInSubtitle, mediaSource, fileName, sidecars, segments, transcode
+    }
 
     init(item: Item, quality: DownloadQuality, audio: Int?, burnInSubtitle: Int?, addedAt: Date = .now) {
         self.item = item
@@ -54,22 +66,39 @@ public struct Download: Codable, Sendable, Identifiable, Hashable {
         if case .downloading(let progress) = state { progress } else { nil }
     }
 
-    /// How much of the item the file holds so far, 0...1, judged by the media time a transcode has covered.
-    var transcodedFraction: Double {
-        guard let runtime = item.runtime, runtime > 0 else { return 0 }
-        return min(checkpoint.resumeTime / runtime, 1)
+    /// Bytes fetched so far.
+    public var bytesReceived: Int64 {
+        state == .completed ? bytesOnDisk : (transcode?.receivedBytes ?? 0) + inFlightBytes
     }
 
-    /// The watched downloads to delete, oldest first, for `needed` more bytes to fit under `limit`;
-    /// nil when deleting every one of them still isn't enough.
-    static func evictions(from downloads: [Download], needed: Int64, limit: Int64) -> [Item.ID]? {
-        var used = downloads.reduce(0) { $0 + $1.bytesOnDisk }
-        var evicted: [Item.ID] = []
-        for download in downloads.filter(\.isWatched).sorted(by: { $0.addedAt < $1.addedAt }) where used + needed > limit {
-            used -= download.bytesOnDisk
-            evicted.append(download.id)
+    /// The best current guess at the finished size: the original's, or what a transcode's segments so far come to.
+    public var expectedBytes: Int64? {
+        state == .completed ? bytesOnDisk : transcode?.expectedBytes ?? plan?.estimatedBytes ?? item.runtime.flatMap(quality.estimatedBytes)
+    }
+
+    /// How long until it finishes, at the speed of the last minute.
+    public var timeRemaining: TimeInterval? {
+        guard let averageBytesPerSecond, averageBytesPerSecond > 0, let expectedBytes else { return nil }
+        return Double(max(0, expectedBytes - bytesReceived)) / averageBytesPerSecond
+    }
+
+    /// The share fetched, 0...1, as far as the expected size tells.
+    var fetchedFraction: Double {
+        guard let expectedBytes, expectedBytes > 0 else { return 0 }
+        return min(Double(bytesReceived) / Double(expectedBytes), 1)
+    }
+
+    mutating func clearSpeed() {
+        bytesPerSecond = nil
+        averageBytesPerSecond = nil
+    }
+
+    /// Bytes still to come for a download that is to finish; nothing for a finished, failed or purged one.
+    var remainingBytes: Int64 {
+        switch state {
+        case .queued, .downloading, .paused: max(0, (expectedBytes ?? 0) - bytesReceived)
+        case .completed, .failed, .missing: 0
         }
-        return used + needed <= limit ? evicted : nil
     }
 }
 
@@ -93,14 +122,20 @@ public struct DownloadSettings: StoredSettings, Sendable, Equatable {
     public var quality = DownloadQuality.medium
     /// Download over cellular, hotspots and Low Data Mode too, not only Wi-Fi.
     public var allowsCellular = false
-    /// The most downloads may take, in bytes, deleting watched ones to make room; nil for no limit.
-    public var storageLimit: Int64?
+    /// The most downloads may take, deleting watched ones to make room.
+    public var storageLimit = StorageLimit.automatic
     /// How many unwatched episodes a kept series holds.
     public var keptEpisodes = 3
 
     public init() {}
 
     public static let defaultsKey = "downloadSettings"
+
+    public static func migrate(_ saved: inout [String: Any]) {
+        guard !(saved["storageLimit"] is [String: Any]) else { return }
+        let legacy = StorageLimit(legacyBytes: (saved["storageLimit"] as? NSNumber)?.int64Value)
+        saved["storageLimit"] = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy))
+    }
 }
 
 /// Everything about downloads that outlives a launch, saved as one JSON file.
@@ -121,14 +156,14 @@ public enum DownloadError: Error, LocalizedError {
     case noMedia
     case overStorageLimit
     case noSpace
-    case endedEarly
+    case unreadablePlaylist
 
     public var errorDescription: String? {
         switch self {
         case .noMedia: "The server has no file for this."
         case .overStorageLimit: "There isn't room for this under the downloads storage limit."
         case .noSpace: "There isn't enough free space on this device."
-        case .endedEarly: "The server stopped the transcode early."
+        case .unreadablePlaylist: "The server's transcode playlist couldn't be read."
         }
     }
 }

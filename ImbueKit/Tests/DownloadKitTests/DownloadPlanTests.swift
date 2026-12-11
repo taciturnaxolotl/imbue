@@ -96,29 +96,3 @@ func source(bitrate: Int?, size: Int64? = nil, channels: Int = 2, extraAudio: Bo
         #expect(file.container == "mp4")
     }
 }
-
-@Suite struct EvictionTests {
-    func download(_ id: String, bytes: Int64, watched: Bool, day: Double) -> Download {
-        var item = Item(id: id, name: id, type: .movie)
-        item.userData = UserData(played: watched)
-        var download = Download(item: item, quality: .medium, audio: nil, burnInSubtitle: nil, addedAt: Date(timeIntervalSince1970: day * 86_400))
-        download.bytesOnDisk = bytes
-        return download
-    }
-
-    @Test func deletesOldestWatchedFirstUntilItFits() {
-        let downloads = [
-            download("new-watched", bytes: 30, watched: true, day: 3),
-            download("unwatched", bytes: 50, watched: false, day: 0),
-            download("old-watched", bytes: 20, watched: true, day: 1),
-        ]
-        #expect(Download.evictions(from: downloads, needed: 0, limit: 100) == [])
-        #expect(Download.evictions(from: downloads, needed: 20, limit: 100) == ["old-watched"])
-        #expect(Download.evictions(from: downloads, needed: 40, limit: 100) == ["old-watched", "new-watched"])
-    }
-
-    @Test func refusesWhenUnwatchedAloneDontFit() {
-        let downloads = [download("unwatched", bytes: 50, watched: false, day: 0), download("watched", bytes: 20, watched: true, day: 1)]
-        #expect(Download.evictions(from: downloads, needed: 60, limit: 100) == nil)
-    }
-}

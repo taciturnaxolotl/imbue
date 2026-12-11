@@ -26,6 +26,7 @@ struct ImbueApp: App {
 
 private struct AppRoot: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     @Namespace private var playerZoom
 
     var body: some View {
@@ -45,23 +46,18 @@ private struct AppRoot: View {
         } message: {
             Text(model.player.error ?? "")
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && model.isOffline { Task { await model.connectivity.check() } }
+        }
     }
 }
 
-enum RootTab: Hashable {
-    case home, search, downloads, settings
-}
-
 struct RootTabs: View {
-    @Environment(AppModel.self) private var model
-
     var body: some View {
-        @Bindable var model = model
-        TabView(selection: $model.tab) {
-            Tab("Home", systemImage: "house", value: .home) { NavigationStack { HomeView() } }
-            Tab("Search", systemImage: "magnifyingglass", value: .search) { NavigationStack { SearchView() } }
-            Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) { NavigationStack { DownloadsView() } }
-            Tab("Settings", systemImage: "gear", value: .settings) { NavigationStack { SettingsView() } }
+        TabView {
+            Tab("Home", systemImage: "house") { NavigationStack { HomeView() } }
+            Tab("Search", systemImage: "magnifyingglass") { NavigationStack { SearchView() } }
+            Tab("Settings", systemImage: "gear") { NavigationStack { SettingsView() } }
         }
     }
 }

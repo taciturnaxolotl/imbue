@@ -47,6 +47,7 @@ struct HomeEditor: View {
     private func title(_ row: HomeLayout.Row) -> String {
         switch row {
         case .continueWatching: "Continue Watching"
+        case .downloads: "Downloads"
         case .nextUp: "Next Up"
         case .favorites: "Favorites"
         case .latest(let id): "Latest \(libraries.first { $0.id == id }?.name ?? "")"

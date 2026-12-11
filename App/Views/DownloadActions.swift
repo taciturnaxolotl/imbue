@@ -7,6 +7,16 @@ func formatBytes(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }
 
+/// "1.2 of ~2.7 GB": `received` in the unit of the estimated `total`.
+func formatBytes(_ received: Int64, of total: Int64) -> String {
+    let formatter = ByteCountFormatter()
+    formatter.countStyle = .file
+    formatter.allowedUnits = total >= 1_000_000_000 ? .useGB : total >= 1_000_000 ? .useMB : .useKB
+    let whole = formatter.string(fromByteCount: total)
+    formatter.includesUnit = false
+    return "\(formatter.string(fromByteCount: received)) of ~\(whole)"
+}
+
 /// "1 episode", "10 episodes".
 func episodesText(_ count: Int) -> String {
     "\(count) \(count == 1 ? "episode" : "episodes")"
@@ -63,6 +73,27 @@ extension Downloads {
 
     var hasCompleted: Bool { downloads.contains { $0.state == .completed } }
 
+    /// A saved picture standing in for `item`'s server art: its own, or for a show one its episodes saved.
+    func localArtwork(for item: Item, kinds: [ImageKind]) -> URL? {
+        guard item.type == .series else {
+            return kinds.lazy.compactMap { kind in Self.savedKind(kind).flatMap { self.artworkURL(for: item.id, kind: $0) } }.first
+        }
+        let episodes = downloads.filter { $0.item.seriesID == item.id }
+        // An episode without a still of its own saved the show's poster as its primary.
+        let poster = kinds.contains(.primary) ? episodes.first { !$0.item.hasImage(.primary) } : nil
+        return poster.flatMap { artworkURL(for: $0.id, kind: .primary) }
+            ?? episodes.lazy.compactMap { self.artworkURL(for: $0.id, kind: .backdrop) }.first
+    }
+
+    /// Downloads keep a primary and a backdrop; a thumb is near enough a backdrop, and a logo has no stand-in.
+    private static func savedKind(_ kind: ImageKind) -> ImageKind? {
+        switch kind {
+        case .primary: .primary
+        case .backdrop, .thumb: .backdrop
+        case .logo: nil
+        }
+    }
+
     /// Deletes every download and stops keeping series, so none come straight back.
     func removeAll() {
         keptSeries.forEach { keep(series: $0, false) }
@@ -75,6 +106,18 @@ extension SeasonDownloadState {
     var title: String? {
         if isComplete { return "\(episodesText(total)) downloaded" }
         return isEmpty ? nil : "\(completed) of \(total) downloaded"
+    }
+}
+
+extension Download {
+    /// "1.2 of ~2.7 GB · 18 MB/s · about 2 min left", with whatever of that is known.
+    var transferText: String {
+        let size = expectedBytes.map { formatBytes(bytesReceived, of: $0) }
+        let speed = bytesPerSecond.map { "\(formatBytes(Int64($0)))/s" }
+        let left = timeRemaining.map {
+            "about \(Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 1))) left"
+        }
+        return [size, speed, left].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

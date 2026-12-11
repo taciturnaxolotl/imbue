@@ -6,12 +6,14 @@ enum Shelf: Hashable {
     case library(Item)
     case favorites
     case nextUp
+    case downloads
 
     var title: String {
         switch self {
         case .library(let library): library.name
         case .favorites: "Favorites"
         case .nextUp: "Next Up"
+        case .downloads: "Downloads"
         }
     }
 }
@@ -24,6 +26,7 @@ struct ShelfView: View {
         case .library(let library): LibraryView(parent: library)
         case .favorites: grid(.poster) { try await $0.favorites(limit: 300) }
         case .nextUp: grid(.wide) { try await $0.nextUp(limit: 100) }
+        case .downloads: DownloadsView()
         }
     }
 

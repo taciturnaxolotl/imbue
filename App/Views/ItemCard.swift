@@ -11,8 +11,10 @@ enum CardStyle {
     func imageKinds(for item: Item) -> [ImageKind] { self == .poster ? [.primary] : item.wideImageKinds }
 }
 
-/// A server image that keeps its frame while loading; tries each kind in turn until one exists.
+/// A server image that keeps its frame while loading; tries each kind in turn until one exists. Downloads' saved
+/// art stands in offline, or when the server has none to offer.
 struct ItemImage: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.client) private var client
     @Environment(\.displayScale) private var scale
     let item: Item
@@ -21,7 +23,10 @@ struct ItemImage: View {
     let width: CGFloat
 
     var body: some View {
-        let url = client.imageURL(item, preferring: kinds, maxWidth: Int(width * scale))
+        let server = client.imageURL(item, preferring: kinds, maxWidth: Int(width * scale))
+        let url = model.isOffline
+            ? model.downloads.localArtwork(for: item, kinds: kinds) ?? server
+            : server ?? model.downloads.localArtwork(for: item, kinds: kinds)
         AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
             if let image = phase.image {
                 image.resizable().scaledToFill()
@@ -114,27 +119,39 @@ private struct ProgressStrip: View {
     }
 }
 
-/// Artwork with a title and subtitle underneath. `width` nil fills a grid cell.
+/// Artwork with a title and subtitle underneath, opening the item. `width` nil fills a grid cell.
 struct ItemCard: View {
     let item: Item
     var style: CardStyle = .poster
     let width: CGFloat?
+    /// Replaces the subtitle, as Downloads does with sizes.
+    var caption: String?
 
     var body: some View {
-        NavigationLink(value: item) {
-            VStack(alignment: .leading, spacing: 6) {
-                Artwork(item: item, style: style)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.white)
-                    Text(subtitle ?? " ").font(.footnote).foregroundStyle(Color.imbueSecondary)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        NavigationLink(value: item) { CardFace(item: item, style: style, width: width, caption: caption) }
+            .cardButtonStyle()
+    }
+}
+
+/// What a card draws, for the cards that do something other than open the item.
+struct CardFace: View {
+    let item: Item
+    var style: CardStyle = .poster
+    let width: CGFloat?
+    var caption: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Artwork(item: item, style: style)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                Text(caption ?? subtitle ?? " ").font(.footnote).foregroundStyle(Color.imbueSecondary)
             }
-            .frame(width: width)
-            .contentShape(.rect)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .cardButtonStyle()
+        .frame(width: width)
+        .contentShape(.rect)
     }
 
     /// Posters name the episode under its show; wide cards name the show over the episode.
