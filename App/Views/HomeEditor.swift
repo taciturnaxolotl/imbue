@@ -22,7 +22,8 @@ struct HomeEditor: View {
                 .onMove { from, to in
                     var rows = model.homeLayout.rows(libraries: ids)
                     rows.move(fromOffsets: from, toOffset: to)
-                    model.homeLayout.order = rows
+                    // Rows for libraries not listed right now (offline) keep their place in the saved order.
+                    model.homeLayout.order = rows + model.homeLayout.order.filter { !rows.contains($0) }
                 }
             } footer: {
                 #if os(iOS)

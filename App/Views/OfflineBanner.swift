@@ -44,6 +44,7 @@ struct OfflineLabel: View {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color.imbueSecondary)
             .fixedSize()
+            .padding(.leading, 8)
     }
 }
 

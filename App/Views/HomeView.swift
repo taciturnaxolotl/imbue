@@ -31,10 +31,7 @@ struct HomeView: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if model.isOffline { OfflineLabel() }
                     RefreshButton()
-                    // A Home built from downloads alone has no libraries, so editing it would lose their places.
-                    if !model.isOffline || !home.latest.isEmpty {
-                        Button("Edit Home", systemImage: "slider.horizontal.3") { editing = true }
-                    }
+                    Button("Edit Home", systemImage: "slider.horizontal.3") { editing = true }
                 }
             }
             .sheet(isPresented: $editing) {
