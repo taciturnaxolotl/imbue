@@ -18,6 +18,7 @@ final class Connectivity {
     @ObservationIgnored private var retries: Task<Void, Never>?
 
     private static let retryInterval = Duration.seconds(30)
+    private static let probeTimeout = Duration.seconds(3)
     private static let unreachable: Set<URLError.Code> = [
         .notConnectedToInternet, .cannotConnectToHost, .timedOut, .cannotFindHost, .networkConnectionLost,
     ]
@@ -49,16 +50,27 @@ final class Connectivity {
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }
+        let probe = probe
         do {
-            try await probe()
+            // A server that stays silent this long counts as gone, rather than waiting out the request's own timeout.
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { try await probe() }
+                group.addTask {
+                    try await Task.sleep(for: Self.probeTimeout)
+                    throw URLError(.timedOut)
+                }
+                try await group.next()
+                group.cancelAll()
+            }
             succeeded()
         } catch {
             report(error)
         }
     }
 
+    /// Any change of network asks the server: leaving Wi-Fi for cellular keeps a route, but often not to a home server.
     private func pathChanged(satisfied: Bool) {
-        if !satisfied { goOffline() } else if isOffline { Task { await check() } }
+        if satisfied { Task { await check() } } else { goOffline() }
     }
 
     private func goOffline() {
