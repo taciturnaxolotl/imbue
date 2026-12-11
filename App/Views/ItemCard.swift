@@ -37,8 +37,9 @@ struct ItemImage: View {
     }
 }
 
-/// Rounded artwork with the hairline border, unwatched corner and progress strip.
+/// Rounded artwork with the hairline border, unwatched corner, downloaded badge and progress strip.
 struct Artwork: View {
+    @Environment(AppModel.self) private var model
     let item: Item
     var style: CardStyle = .poster
     var corner: CGFloat = Metrics.cardCorner
@@ -51,6 +52,9 @@ struct Artwork: View {
             .overlay { ItemImage(item: item, kinds: style.imageKinds(for: item), width: imageWidth ?? style.width) }
             .overlay(alignment: .topTrailing) {
                 if item.isUnwatched { UnwatchedCorner() }
+            }
+            .overlay(alignment: .topLeading) {
+                if model.downloads.isDownloaded(item) { DownloadedBadge(inset: corner * 0.4) }
             }
             .overlay(alignment: .bottom) {
                 if let fraction = item.playedFraction { ProgressStrip(fraction: fraction, inset: corner * 0.6) }
@@ -74,6 +78,18 @@ private struct UnwatchedCorner: View {
         .fill(Color.imbueAccent)
         .frame(width: size, height: size)
         .accessibilityLabel("Unwatched")
+    }
+}
+
+private struct DownloadedBadge: View {
+    let inset: CGFloat
+
+    var body: some View {
+        Image(systemName: "arrow.down.circle.fill")
+            .font(.caption)
+            .foregroundStyle(.white, .black.opacity(0.45))
+            .padding(inset)
+            .accessibilityLabel("Downloaded")
     }
 }
 

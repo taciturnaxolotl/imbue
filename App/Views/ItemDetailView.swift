@@ -45,7 +45,7 @@ private struct DetailContent: View {
                             .multilineTextAlignment(.center)
                     }
                     if let target = playTarget { PlayButton(item: target, label: playLabel(target)) }
-                    ActionRow(actions: actions, series: item.series)
+                    ActionRow(actions: actions, series: item.series) { DownloadButton(item: item) }
                     if let overview = item.overview, !overview.isEmpty { ExpandableText(text: overview) }
                     RatingsRow(item: item)
                 }
@@ -74,7 +74,7 @@ private struct DetailContent: View {
         .onChange(of: detail.item) { _, fresh in
             pending = pending.filter { fresh.userData?[keyPath: $0.key.field] != $0.value }
         }
-        .detailChrome(title: compactTitle, barOpacity: barOpacity, actions: actions, webURL: client.webURL(for: item))
+        .detailChrome(title: compactTitle, barOpacity: barOpacity, actions: actions + model.downloads.actions(for: item), webURL: client.webURL(for: item))
     }
 
     @ViewBuilder private var episodes: some View {

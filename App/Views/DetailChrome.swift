@@ -50,7 +50,7 @@ private struct DetailChrome: ViewModifier {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        ForEach(actions) { Button($0.title, systemImage: $0.menuSymbol, action: $0.perform) }
+                        ForEach(actions) { $0.menuButton }
                         if let webURL {
                             Button("Open in Jellyfin", systemImage: "safari") { openURL(webURL) }
                         }

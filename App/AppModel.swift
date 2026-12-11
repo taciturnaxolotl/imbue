@@ -14,6 +14,7 @@ final class AppModel {
     private(set) var client: JellyfinClient?
     /// Bumped when watch state changes (a played or favorite flag, a playback session) so browse screens refetch.
     var libraryRevision = 0
+    var tab = RootTab.home
     let player: Player
     let downloads = Downloads()
     var settings = PlayerSettings.load() {

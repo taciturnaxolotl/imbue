@@ -58,23 +58,28 @@ struct DetailAction: Identifiable {
     /// For a toggle that is on, round buttons fill the symbol and menus strike it through.
     let symbol: String
     var isOn = false
+    var role: ButtonRole?
     let perform: () -> Void
 
     var id: String { symbol }
     var buttonSymbol: String { isOn ? "\(symbol).fill" : symbol }
     var menuSymbol: String { isOn ? "\(symbol).slash" : symbol }
+
+    @MainActor var menuButton: some View { Button(title, systemImage: menuSymbol, role: role, action: perform) }
 }
 
-/// Round icon buttons under the play button, then a link up to the series for episodes and seasons.
-struct ActionRow: View {
+/// Round icon buttons under the play button, any `extra` controls, then a link up to the series for episodes and seasons.
+struct ActionRow<Extra: View>: View {
     let actions: [DetailAction]
     let series: Item?
+    @ViewBuilder let extra: Extra
 
     var body: some View {
         HStack(spacing: Metrics.actionSpacing) {
             ForEach(actions) { action in
                 RoundButton(systemImage: action.buttonSymbol, active: action.isOn, label: action.title, action: action.perform)
             }
+            extra
             if let series {
                 NavigationLink(value: series) {
                     RoundButton.face(systemImage: "rectangle.stack")

@@ -53,6 +53,7 @@ struct SettingsView: View {
             } footer: {
                 Text("Needs a server that marks intros, recaps and credits, for example with the Intro Skipper plugin. Automatic skipping skips each one once, and not when you go back into it.")
             }
+            DownloadSettingsSection()
             Section {
                 Toggle("Show playback diagnostics", isOn: $model.settings.showsDiagnostics)
             }

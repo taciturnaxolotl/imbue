@@ -85,7 +85,9 @@ private struct RefreshAlert: ViewModifier {
     }
 }
 
+/// Offers the Downloads tab too when there is something there to watch, as the server may be out of reach.
 struct LoadFailure: View {
+    @Environment(AppModel.self) private var model
     let error: any Error
     let retry: () -> Void
 
@@ -96,6 +98,9 @@ struct LoadFailure: View {
             Text(error.localizedDescription)
         } actions: {
             Button("Try again", action: retry)
+            if model.tab != .downloads && model.downloads.hasCompleted {
+                Button("Go to Downloads") { model.tab = .downloads }
+            }
         }
     }
 }

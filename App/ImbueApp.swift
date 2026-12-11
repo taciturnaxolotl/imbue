@@ -48,12 +48,20 @@ private struct AppRoot: View {
     }
 }
 
+enum RootTab: Hashable {
+    case home, search, downloads, settings
+}
+
 struct RootTabs: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        TabView {
-            Tab("Home", systemImage: "house") { NavigationStack { HomeView() } }
-            Tab("Search", systemImage: "magnifyingglass") { NavigationStack { SearchView() } }
-            Tab("Settings", systemImage: "gear") { NavigationStack { SettingsView() } }
+        @Bindable var model = model
+        TabView(selection: $model.tab) {
+            Tab("Home", systemImage: "house", value: .home) { NavigationStack { HomeView() } }
+            Tab("Search", systemImage: "magnifyingglass", value: .search) { NavigationStack { SearchView() } }
+            Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) { NavigationStack { DownloadsView() } }
+            Tab("Settings", systemImage: "gear", value: .settings) { NavigationStack { SettingsView() } }
         }
     }
 }
