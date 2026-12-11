@@ -73,6 +73,21 @@ public struct Download: Codable, Sendable, Identifiable, Hashable {
     }
 }
 
+/// How much of a list of episodes, such as a season, is downloaded or on its way.
+public struct SeasonDownloadState: Sendable, Hashable {
+    public let total: Int
+    public let completed: Int
+    /// Here but not finished: queued, running, paused, failed or purged.
+    public let pending: Int
+    /// The share fetched, counting the progress of running downloads, 0...1.
+    public let fraction: Double
+
+    /// Not downloaded nor on their way.
+    public var remaining: Int { total - completed - pending }
+    public var isEmpty: Bool { completed + pending == 0 }
+    public var isComplete: Bool { total > 0 && completed == total }
+}
+
 public struct DownloadSettings: StoredSettings, Sendable, Equatable {
     /// What a download asks for unless told otherwise.
     public var quality = DownloadQuality.medium

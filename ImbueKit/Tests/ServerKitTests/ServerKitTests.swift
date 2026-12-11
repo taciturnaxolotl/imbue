@@ -227,6 +227,30 @@ import Testing
         #expect(!Self.item(nil, type: .boxSet).isUnwatched)
     }
 
+    static func episode(_ id: String, season: Int = 1, number: Int, _ data: UserData? = nil) -> Item {
+        var episode = Item(id: id, name: id, type: .episode)
+        episode.parentIndexNumber = season
+        episode.indexNumber = number
+        episode.runTimeTicks = Ticks.ticks(100)
+        episode.userData = data
+        return episode
+    }
+
+    @Test func nextEpisodeInSeason() {
+        let watched = Self.episode("1", number: 1, UserData(played: true))
+        let unplayed = Self.episode("2", number: 2)
+        let started = Self.episode("3", number: 3, UserData(playbackPositionTicks: Ticks.ticks(30)))
+        #expect(Item.next(in: [watched, unplayed, started])?.id == "3")
+        #expect(Item.next(in: [watched, unplayed])?.id == "2")
+        #expect(Item.next(in: [watched, Self.episode("4", number: 4, UserData(played: true))])?.id == "1")
+        #expect(Item.next(in: []) == nil)
+    }
+
+    @Test func airingOrderPutsSpecialsLast() {
+        let episodes = [Self.episode("s", season: 0, number: 1), Self.episode("b", season: 2, number: 1), Self.episode("a", season: 1, number: 9)]
+        #expect(episodes.sorted { $0.airingOrder.lexicographicallyPrecedes($1.airingOrder) }.map(\.id) == ["a", "b", "s"])
+    }
+
     @Test func kinds() {
         #expect(Item.Kind.season.isTV && !Item.Kind.movie.isTV)
         #expect(Item.Kind.series.hasDetailPage && Item.Kind.trailer.hasDetailPage)

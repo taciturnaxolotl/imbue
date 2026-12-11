@@ -2,31 +2,46 @@ import DownloadKit
 import ServerKit
 import SwiftUI
 
-/// The detail page's round download control: a quality menu, a progress ring, then a checkmark; for a show, keeping its next episodes.
+/// The round download control: for an item a quality menu, a progress ring, then a checkmark; for a season the
+/// same over all its episodes; for a show, keeping its next episodes.
 struct DownloadButton: View {
     @Environment(AppModel.self) private var model
     let item: Item
+    /// A season's episodes, which it downloads together.
+    var episodes: [Item] = []
 
     var body: some View {
         let downloads = model.downloads
-        let actions = downloads.actions(for: item)
+        let actions = downloads.actions(for: item, episodes: episodes)
         if item.type == .series, let keep = actions.first {
             RoundButton(systemImage: "arrow.down", active: downloads.keptSeries.contains(item.id), label: keep.title, action: keep.perform)
+        } else if item.type == .season, !episodes.isEmpty {
+            let state = downloads.state(of: episodes)
+            Menu {
+                if state.remaining > 0 {
+                    QualityOptions(title: seasonTitle(state)) { downloads.download(episodes, quality: $0) } detail: { quality in
+                        sizeText(downloads.estimatedBytes(of: episodes, quality: quality), quality)
+                    }
+                }
+                ForEach(actions.filter { $0.role == .destructive }) { $0.menuButton }
+            } label: {
+                DownloadFace(season: state)
+            }
+            .downloadMenuStyle(label: state.title ?? "Download \(item.name)")
         } else if item.type.isPlayable {
             let state = downloads[item.id]?.state
             menu(primary: actions.first { $0.role != .destructive }) {
                 if state == nil {
-                    QualityOptions(item: item)
+                    QualityOptions(title: "Download") { downloads.download(item, quality: $0) } detail: { quality in
+                        itemDetail(quality, plan: downloads.plan(for: item, quality: quality))
+                    }
                 } else {
                     ForEach(actions) { $0.menuButton }
                 }
             } label: {
                 DownloadFace(state: state)
             }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(PressableButtonStyle())
-            .accessibilityLabel(state?.title ?? "Download")
+            .downloadMenuStyle(label: state?.title ?? "Download")
         }
     }
 
@@ -39,59 +54,86 @@ struct DownloadButton: View {
             Menu(content: content, label: label)
         }
     }
-}
 
-/// One entry per quality with about how big it comes out, the default marked.
-private struct QualityOptions: View {
-    @Environment(AppModel.self) private var model
-    let item: Item
-
-    var body: some View {
-        let downloads = model.downloads
-        Section("Download") {
-            ForEach(DownloadQuality.allCases) { quality in
-                Button { downloads.download(item, quality: quality) } label: {
-                    Text(quality == downloads.settings.quality ? "\(quality.title) (Default)" : quality.title)
-                    Text(detail(quality, plan: downloads.plan(for: item, quality: quality)))
-                }
-            }
-        }
+    /// "Download Season 2 · 10 episodes", or once some are here, "Download 6 more episodes".
+    private func seasonTitle(_ state: SeasonDownloadState) -> String {
+        state.isEmpty ? "Download \(item.name) · \(episodesText(state.total))" : "Download \(episodesText(state.remaining)) more"
     }
 
-    private func detail(_ quality: DownloadQuality, plan: DownloadPlan?) -> String {
-        let size = plan?.estimatedBytes.map { "About \(formatBytes($0))" } ?? quality.summary
+    private func itemDetail(_ quality: DownloadQuality, plan: DownloadPlan?) -> String {
+        let size = sizeText(plan?.estimatedBytes, quality)
         guard let plan else { return size }
         if plan.fellBack { return "\(size), as High: the server doesn't allow originals" }
         if plan.isOriginal && quality != .original { return "\(size), the original as it's smaller" }
         return size
     }
+
+    private func sizeText(_ bytes: Int64?, _ quality: DownloadQuality) -> String {
+        bytes.map { "About \(formatBytes($0))" } ?? quality.summary
+    }
+}
+
+private extension View {
+    func downloadMenuStyle(label: String) -> some View {
+        menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel(label)
+    }
+}
+
+/// One entry per quality with `detail` under it, the default marked.
+private struct QualityOptions: View {
+    @Environment(AppModel.self) private var model
+    let title: String
+    let choose: (DownloadQuality) -> Void
+    let detail: (DownloadQuality) -> String
+
+    var body: some View {
+        let preferred = model.downloads.settings.quality
+        Section(title) {
+            ForEach(DownloadQuality.allCases) { quality in
+                Button { choose(quality) } label: {
+                    Text(quality == preferred ? "\(quality.title) (Default)" : quality.title)
+                    Text(detail(quality))
+                }
+            }
+        }
+    }
 }
 
 private struct DownloadFace: View {
-    let state: Download.State?
+    let glyph: String
+    var done = false
+    var fraction: Double?
 
     var body: some View {
-        RoundButton.face(systemImage: glyph, active: state == .completed)
+        RoundButton.face(systemImage: glyph, active: done)
             .overlay {
                 if let fraction { ProgressRing(fraction: fraction) }
             }
     }
+}
 
-    private var glyph: String {
-        switch state {
+extension DownloadFace {
+    init(state: Download.State?) {
+        let glyph = switch state {
         case nil: "arrow.down"
         case .queued, .downloading: "pause.fill"
         case .paused, .failed, .missing: "arrow.clockwise"
         case .completed: "checkmark"
         }
-    }
-
-    private var fraction: Double? {
-        switch state {
+        let fraction: Double? = switch state {
         case .queued: 0
         case .downloading(let progress): progress
         default: nil
         }
+        self.init(glyph: glyph, done: state == .completed, fraction: fraction)
+    }
+
+    init(season: SeasonDownloadState) {
+        self.init(glyph: season.isComplete ? "checkmark" : "arrow.down", done: season.isComplete,
+                  fraction: season.pending > 0 ? season.fraction : nil)
     }
 }
 

@@ -42,9 +42,20 @@ struct DownloadsView: View {
 /// Downloads sorted into the screen's sections.
 private struct DownloadShelves {
     struct Show: Identifiable {
+        struct Season: Identifiable {
+            let id: String
+            let episodes: [Download]
+            var title: String {
+                let first = episodes[0].item
+                return first.seasonName ?? first.parentIndexNumber.map { $0 == 0 ? "Specials" : "Season \($0)" } ?? "Episodes"
+            }
+        }
+
         let id: String
-        let episodes: [Download]
-        var title: String { episodes[0].item.showTitle }
+        /// In airing order, each season's episodes in order.
+        let seasons: [Season]
+        var episodes: [Download] { seasons.flatMap(\.episodes) }
+        var title: String { seasons[0].episodes[0].item.showTitle }
     }
 
     let inProgress: [Download]
@@ -56,10 +67,17 @@ private struct DownloadShelves {
         inProgress = downloads.filter { $0.state != .completed }
         movies = completed.filter { $0.item.type != .episode }.sorted { $0.item.name < $1.item.name }
         let episodes = Dictionary(grouping: completed.filter { $0.item.type == .episode }) { $0.item.seriesID ?? $0.item.showTitle }
-        let order = { (download: Download) in [download.item.parentIndexNumber ?? 0, download.item.indexNumber ?? 0] }
         shows = episodes
-            .map { Show(id: $0.key, episodes: $0.value.sorted { order($0).lexicographicallyPrecedes(order($1)) }) }
+            .map { Show(id: $0.key, seasons: Self.seasons($0.value)) }
             .sorted { $0.title < $1.title }
+    }
+
+    /// A show's episodes split by season, Specials last.
+    private static func seasons(_ episodes: [Download]) -> [Show.Season] {
+        let sorted = episodes.sorted { $0.item.airingOrder.lexicographicallyPrecedes($1.item.airingOrder) }
+        return Dictionary(grouping: sorted, by: \.item.airingOrder[0])
+            .sorted { $0.key < $1.key }
+            .map { Show.Season(id: $0.value[0].item.seasonID ?? String($0.key), episodes: $0.value) }
     }
 }
 
@@ -79,8 +97,9 @@ struct StorageUsage: View {
     }
 }
 
-/// A show's row, which unfolds its downloaded episodes beneath it.
+/// A show's row, which unfolds its downloaded episodes beneath it under season headers.
 private struct SeriesGroup: View {
+    @Environment(AppModel.self) private var model
     let show: DownloadShelves.Show
     let showDetails: (Item) -> Void
     @State private var expanded = false
@@ -102,14 +121,29 @@ private struct SeriesGroup: View {
             }
             .contentShape(.rect)
         }
+        .contextMenu {
+            ForEach(show.seasons) { deleteButton($0) }
+            if show.seasons.count > 1 {
+                Button("Delete All Episodes", systemImage: "trash", role: .destructive) { model.downloads.delete(show.episodes.map(\.id)) }
+            }
+        }
         if expanded {
-            ForEach(show.episodes) { DownloadRow(download: $0, showDetails: showDetails) }
+            ForEach(show.seasons) { season in
+                Text(season.title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.imbueSecondary)
+                    .contextMenu { deleteButton(season) }
+                ForEach(season.episodes) { DownloadRow(download: $0, showDetails: showDetails) }
+            }
         }
     }
 
+    private func deleteButton(_ season: DownloadShelves.Show.Season) -> some View {
+        Button("Delete \(season.title)", systemImage: "trash", role: .destructive) { model.downloads.delete(season.episodes.map(\.id)) }
+    }
+
     private var summary: String {
-        let count = show.episodes.count
         let bytes = show.episodes.reduce(0) { $0 + $1.bytesOnDisk }
-        return "\(count) \(count == 1 ? "episode" : "episodes") · \(formatBytes(bytes))"
+        return "\(episodesText(show.episodes.count)) · \(formatBytes(bytes))"
     }
 }

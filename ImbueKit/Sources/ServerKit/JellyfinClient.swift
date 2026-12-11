@@ -56,9 +56,11 @@ public struct Home: Sendable {
 /// What a detail page shows: the full item, and around it what the server knows to go with it.
 public struct ItemDetail: Sendable {
     public var item: Item
-    /// A series' seasons; empty for anything else.
+    /// A series' seasons, Specials last; empty for anything else.
     public var seasons: [Item]
-    /// For a series, the episode the Play button starts.
+    /// A season's episodes, with their media sources; empty for anything else.
+    public var episodes: [Item] = []
+    /// For a series or season, the episode the Play button starts.
     public var nextEpisode: Item?
     public var similar: [Item]
 }
@@ -93,13 +95,14 @@ public struct JellyfinClient: Sendable {
 
     // MARK: browse
 
-    /// Every browse call is scoped to the user and asks for the same fields.
-    private func get<T: Decodable>(_ path: String, _ query: [String: String?] = [:], as: T.Type = T.self) async throws -> T {
-        try await transport.get(path, query: query.merging(["userId": session.user.id, "fields": Self.itemFields]) { $1 })
+    /// Every browse call is scoped to the user and asks for the same fields unless told otherwise.
+    private func get<T: Decodable>(_ path: String, _ query: [String: String?] = [:], fields: String = itemFields,
+                                   as: T.Type = T.self) async throws -> T {
+        try await transport.get(path, query: query.merging(["userId": session.user.id, "fields": fields]) { $1 })
     }
 
-    private func list(_ path: String, _ query: [String: String?] = [:]) async throws -> [Item] {
-        try await get(path, query, as: Page<Item>.self).items
+    private func list(_ path: String, _ query: [String: String?] = [:], fields: String = itemFields) async throws -> [Item] {
+        try await get(path, query, fields: fields, as: Page<Item>.self).items
     }
 
     public func views() async throws -> [Item] { try await list("UserViews") }
@@ -144,12 +147,15 @@ public struct JellyfinClient: Sendable {
         try await get("Items/\(id)")
     }
 
+    /// The series' seasons in order, except Specials, which Jellyfin lists first, go last.
     public func seasons(of seriesID: Item.ID) async throws -> [Item] {
-        try await list("Shows/\(seriesID)/Seasons")
+        let seasons = try await list("Shows/\(seriesID)/Seasons")
+        return seasons.filter { !$0.isSpecials } + seasons.filter(\.isSpecials)
     }
 
+    /// A season's episodes with their media sources, so a whole season's download size can be told up front.
     public func episodes(of seriesID: Item.ID, season seasonID: Item.ID) async throws -> [Item] {
-        try await list("Shows/\(seriesID)/Episodes", ["seasonId": seasonID])
+        try await list("Shows/\(seriesID)/Episodes", ["seasonId": seasonID], fields: Self.itemFields + ",MediaSources")
     }
 
     /// The series' first `limit` unplayed episodes in airing order, specials left out.
@@ -183,20 +189,28 @@ public struct JellyfinClient: Sendable {
         return first.items + rest.joined()
     }
 
-    /// The full item, its similar titles, and for a series its seasons and the episode to play next.
-    /// Only the item itself and a series' seasons are required; the rest is best effort.
+    /// The full item, its similar titles, a series' seasons or a season's episodes, and for both the episode to play next.
+    /// Only the item itself and the seasons or episodes are required; the rest is best effort.
     public func detail(for item: Item) async throws -> ItemDetail {
         async let full = self.item(item.id)
         async let similar = item.type.hasSimilar ? (try? self.similar(to: item.id)) ?? [] : []
-        guard item.type == .series else { return try await ItemDetail(item: full, seasons: [], similar: similar) }
-        async let nextUp = try? self.nextUp(seriesID: item.id, limit: 1).first
-        let seasons = try await self.seasons(of: item.id)
-        var next = await nextUp
-        // Nothing in progress: the first episode, skipping specials when there are real seasons.
-        if next == nil, let season = seasons.first(where: { !$0.isSpecials }) ?? seasons.first {
-            next = try? await episodes(of: item.id, season: season.id).first
+        switch item.type {
+        case .series:
+            async let nextUp = try? self.nextUp(seriesID: item.id, limit: 1).first
+            let seasons = try await self.seasons(of: item.id)
+            var next = await nextUp
+            // Nothing in progress: the first season's next episode, which is Specials only when that's all there is.
+            if next == nil, let season = seasons.first {
+                next = (try? await episodes(of: item.id, season: season.id)).flatMap(Item.next(in:))
+            }
+            return try await ItemDetail(item: full, seasons: seasons, nextEpisode: next, similar: similar)
+        case .season:
+            let seriesID = if let id = item.seriesID { id } else { try await full.seriesID ?? "" }
+            let episodes = try await self.episodes(of: seriesID, season: item.id)
+            return try await ItemDetail(item: full, seasons: [], episodes: episodes, nextEpisode: Item.next(in: episodes), similar: similar)
+        default:
+            return try await ItemDetail(item: full, seasons: [], similar: similar)
         }
-        return try await ItemDetail(item: full, seasons: seasons, nextEpisode: next, similar: similar)
     }
 
     // MARK: account

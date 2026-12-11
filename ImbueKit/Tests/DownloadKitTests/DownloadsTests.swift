@@ -81,6 +81,55 @@ import Testing
         #expect(storage.load().unsynced.isEmpty)
     }
 
+    func episode(_ id: String, number: Int, runtime: TimeInterval = 1000) -> Item {
+        var item = Item(id: id, name: id, type: .episode)
+        item.parentIndexNumber = 1
+        item.indexNumber = number
+        item.runTimeTicks = Int64(runtime * 10_000_000)
+        return item
+    }
+
+    @Test func seasonDownloadQueuesOnlyWhatIsMissingInAiringOrder() throws {
+        defer { try? FileManager.default.removeItem(at: storage.root) }
+        var done = try completed("e1")
+        done.item = episode("e1", number: 1)
+        try storage.makeFolder("e1")
+        try Data().write(to: storage.file("e1", "media.mp4"))
+        storage.save(DownloadIndex(downloads: [done]))
+        let downloads = store()
+        let season = [episode("e3", number: 3), episode("e1", number: 1), episode("e2", number: 2)]
+        #expect(downloads.state(of: season) == SeasonDownloadState(total: 3, completed: 1, pending: 0, fraction: 1.0 / 3))
+
+        downloads.download(season, quality: .travel)
+        #expect(downloads.downloads.map(\.id) == ["e1", "e2", "e3"])
+        #expect(downloads["e1"]?.quality == .medium)
+        #expect(downloads["e3"]?.quality == .travel)
+        let state = downloads.state(of: season)
+        #expect(state.pending == 2 && state.remaining == 0 && !state.isComplete)
+
+        downloads.delete(season.map(\.id))
+        #expect(downloads.downloads.isEmpty)
+        #expect(downloads.state(of: season).isEmpty)
+    }
+
+    @Test func seasonEstimateCountsOnlyWhatIsMissing() throws {
+        defer { try? FileManager.default.removeItem(at: storage.root) }
+        var done = try completed("e1")
+        done.item = episode("e1", number: 1)
+        storage.save(DownloadIndex(downloads: [done]))
+        let downloads = store()
+        var sized = episode("e3", number: 3)
+        sized.mediaSources = [try source(bitrate: 20_000_000)]
+        let season = [episode("e1", number: 1), episode("e2", number: 2, runtime: 3600), sized]
+
+        // Medium is 3 Mb/s video and 128 kb/s audio; an hour of it, plus the planned transcode of e3.
+        let hour = Int64(3_128_000.0 * 3600 / 8)
+        let planned = try #require(downloads.plan(for: sized, quality: .medium)?.estimatedBytes)
+        #expect(downloads.estimatedBytes(of: season, quality: .medium) == hour + planned)
+        #expect(downloads.estimatedBytes(of: season, quality: .original) == nil)
+        #expect(downloads.estimatedBytes(of: [season[0]], quality: .original) == 0)
+    }
+
     @Test func settingsKeepSavedValuesOverNewDefaults() throws {
         let defaults = try #require(UserDefaults(suiteName: "DownloadSettingsTests"))
         defer { defaults.removePersistentDomain(forName: "DownloadSettingsTests") }

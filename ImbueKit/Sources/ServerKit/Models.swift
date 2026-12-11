@@ -113,6 +113,7 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     public var seriesID: String?
     public var seriesName: String?
     public var seasonID: String?
+    public var seasonName: String?
     public var indexNumber: Int?
     public var parentIndexNumber: Int?
     public var imageTags: [String: String]?
@@ -160,6 +161,16 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
 
     /// Season 0, where servers file a show's extras.
     public var isSpecials: Bool { type == .season && indexNumber == 0 }
+
+    /// Season then episode number, Specials after the rest, for putting episodes in airing order.
+    public var airingOrder: [Int] {
+        [parentIndexNumber == 0 ? .max : parentIndexNumber ?? 0, indexNumber ?? 0]
+    }
+
+    /// The episode to play next among `episodes`: the first one started, else the first unplayed, else the first.
+    public static func next(in episodes: [Item]) -> Item? {
+        episodes.first { $0.playedFraction != nil } ?? episodes.first { $0.userData?.played != true } ?? episodes.first
+    }
 
     /// A stub of the series above an episode or season, to navigate to.
     public var series: Item? {

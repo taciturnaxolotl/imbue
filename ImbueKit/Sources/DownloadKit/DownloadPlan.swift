@@ -28,6 +28,11 @@ public enum DownloadQuality: String, Codable, Sendable, CaseIterable, Identifiab
         }
     }
 
+    /// Runtime times the ceiling's bitrates, for an item whose media sources aren't known; nil for the original.
+    public func estimatedBytes(runtime: TimeInterval) -> Int64? {
+        ceiling.map { Int64(Double($0.videoBitrate + $0.audioBitrate) * runtime / 8) }
+    }
+
     /// The transcode ceiling; nil for the original.
     var ceiling: (maxWidth: Int, videoBitrate: Int, audioBitrate: Int)? {
         switch self {

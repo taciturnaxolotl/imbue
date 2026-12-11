@@ -1,7 +1,7 @@
 import ServerKit
 import SwiftUI
 
-/// Season chips over the selected season's episodes.
+/// Season chips over the selected season's episodes and its download control.
 struct SeasonsAndEpisodes: View {
     let seriesID: Item.ID
     let seasons: [Item]
@@ -9,13 +9,13 @@ struct SeasonsAndEpisodes: View {
     @State private var selected: Item.ID?
 
     var body: some View {
-        let current = selected ?? defaultSeason
+        let current = seasons.first { $0.id == selected ?? defaultSeason }
         VStack(alignment: .leading, spacing: 16) {
             if seasons.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(seasons) { season in
-                            SeasonChip(title: season.name, selected: season.id == current) { selected = season.id }
+                            SeasonChip(season: season, selected: season.id == current?.id) { selected = season.id }
                         }
                     }
                 }
@@ -25,7 +25,14 @@ struct SeasonsAndEpisodes: View {
                 SectionHeader(title: only.name)
             }
             if let current {
-                EpisodeList(seriesID: seriesID, seasonID: current).id(current)
+                Loader { try await $0.episodes(of: seriesID, season: current.id) } content: { episodes in
+                    VStack(alignment: .leading, spacing: 16) {
+                        SeasonBar(season: current, episodes: episodes)
+                        EpisodeList(episodes: episodes)
+                    }
+                }
+                .frame(minHeight: 120)
+                .id(current.id)
             }
         }
     }
@@ -39,47 +46,75 @@ struct SeasonsAndEpisodes: View {
     }
 }
 
+/// A season's name, with a check once every episode is watched.
 private struct SeasonChip: View {
-    let title: String
+    let season: Item
     let selected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(selected ? Color.imbueInk : .white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(selected ? Color.imbueCream : Color.imbueFill, in: .capsule)
+            HStack(spacing: 6) {
+                Text(season.name)
+                if season.userData?.played == true {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(selected ? Color.imbueInk.opacity(0.6) : Color.imbueSecondary)
+                        .accessibilityLabel("Watched")
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(selected ? Color.imbueInk : .white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(selected ? Color.imbueCream : Color.imbueFill, in: .capsule)
         }
         .buttonStyle(PressableButtonStyle())
     }
 }
 
-struct EpisodeList: View {
-    let seriesID: Item.ID
-    let seasonID: Item.ID
+/// How many episodes the season has, or how many are downloaded, beside its download control.
+private struct SeasonBar: View {
+    @Environment(AppModel.self) private var model
+    let season: Item
+    let episodes: [Item]
 
     var body: some View {
-        Loader { try await $0.episodes(of: seriesID, season: seasonID) } content: { episodes in
-            LazyVStack(alignment: .leading, spacing: 20) {
-                ForEach(episodes) { EpisodeRow(episode: $0) }
-            }
-            .padding(.horizontal, Metrics.screenPadding)
+        HStack {
+            Text(model.downloads.state(of: episodes).title ?? episodesText(episodes.count))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color.imbueSecondary)
+            Spacer(minLength: 12)
+            DownloadButton(item: season, episodes: episodes)
         }
-        .frame(minHeight: 120)
+        .padding(.horizontal, Metrics.screenPadding)
     }
 }
 
-private struct EpisodeRow: View {
-    let episode: Item
+struct EpisodeList: View {
+    let episodes: [Item]
 
     var body: some View {
+        LazyVStack(alignment: .leading, spacing: 20) {
+            ForEach(episodes) { EpisodeRow(episode: $0) }
+        }
+        .padding(.horizontal, Metrics.screenPadding)
+    }
+}
+
+/// Opens the episode's page; a long press plays it, flips its watched state or downloads it.
+private struct EpisodeRow: View {
+    @Environment(AppModel.self) private var model
+    let episode: Item
+    @State private var flags = FlagToggles()
+
+    var body: some View {
+        let shown = flags.applied(to: episode)
         NavigationLink(value: episode) {
             HStack(alignment: .top, spacing: 14) {
-                Artwork(item: episode, style: .wide, corner: Metrics.cardCorner - 4)
+                Artwork(item: shown, style: .wide, corner: Metrics.cardCorner - 4)
                     .frame(width: Metrics.episodeThumbWidth)
+                    .playSource(source)
                 VStack(alignment: .leading, spacing: 3) {
                     Text([episode.indexNumber.map { "\($0)." }, episode.name].compactMap { $0 }.joined(separator: " "))
                         .font(.subheadline.weight(.semibold))
@@ -97,7 +132,16 @@ private struct EpisodeRow: View {
             .contentShape(.rect)
         }
         .cardButtonStyle()
+        .contextMenu {
+            Button(shown.userData?.resumePosition == nil ? "Play" : "Resume", systemImage: "play") { model.play(episode, source: source) }
+            DetailAction.playFromBeginning(shown, model: model, source: source)?.menuButton
+            flags.action(.played, for: shown, model: model).menuButton
+            ForEach(model.downloads.actions(for: episode)) { $0.menuButton }
+        }
+        .onChange(of: episode) { flags.settle(with: $1) }
     }
+
+    private var source: String { "episode-\(episode.id)" }
 
     private var detail: String? {
         var parts: [String] = []

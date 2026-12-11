@@ -106,13 +106,37 @@ public final class Downloads {
                             canDownloadOriginal: canDownloadOriginals ?? false, audio: audio, burnInSubtitle: burnInSubtitle)
     }
 
+    /// About how many bytes downloading those of `episodes` not already here would take at `quality`; nil when
+    /// any one can't be told, as an original without media sources can't.
+    public func estimatedBytes(of episodes: [Item], quality: DownloadQuality) -> Int64? {
+        var total: Int64 = 0
+        for episode in episodes where self[episode.id] == nil {
+            let bytes = plan(for: episode, quality: quality)?.estimatedBytes ?? episode.runtime.flatMap(quality.estimatedBytes)
+            guard let bytes else { return nil }
+            total += bytes
+        }
+        return total
+    }
+
+    /// How many of `episodes` are downloaded or on their way, read off the store.
+    public func state(of episodes: [Item]) -> SeasonDownloadState {
+        let mine = episodes.compactMap { self[$0.id] }
+        let completed = mine.filter { $0.state == .completed }.count
+        let fetched = mine.reduce(0) { $0 + ($1.state == .completed ? 1 : $1.progress ?? 0) }
+        return SeasonDownloadState(total: episodes.count, completed: completed, pending: mine.count - completed,
+                                   fraction: episodes.isEmpty ? 0 : fetched / Double(episodes.count))
+    }
+
     /// Queues `item`. `audio` picks the one audio track a transcode keeps; `burnInSubtitle` burns a picture
     /// subtitle into one, which forces a transcode. Text subtitles always come along as files.
     public func download(_ item: Item, quality: DownloadQuality? = nil, audio: Int? = nil, burnInSubtitle: Int? = nil) {
-        guard item.type.isPlayable, self[item.id] == nil else { return }
-        downloads.append(Download(item: item, quality: quality ?? settings.quality, audio: audio, burnInSubtitle: burnInSubtitle))
-        save()
-        pump()
+        enqueue([Download(item: item, quality: quality ?? settings.quality, audio: audio, burnInSubtitle: burnInSubtitle)])
+    }
+
+    /// Queues those of `episodes` not already here, in airing order, as for a whole season.
+    public func download(_ episodes: [Item], quality: DownloadQuality? = nil) {
+        let sorted = episodes.sorted { $0.airingOrder.lexicographicallyPrecedes($1.airingOrder) }
+        enqueue(sorted.map { Download(item: $0, quality: quality ?? settings.quality, audio: nil, burnInSubtitle: nil) })
     }
 
     /// Stops a download, keeping what it has fetched for `retry`.
@@ -138,11 +162,15 @@ public final class Downloads {
     }
 
     /// Removes a download in any state, cancelling it if it is running, and its files.
-    public func delete(_ id: Item.ID) {
-        downloads.removeAll { $0.id == id }
+    public func delete(_ id: Item.ID) { delete([id]) }
+
+    /// Removes every one of `ids` that is here, as `delete(_:)` does, saving once.
+    public func delete(_ ids: some Sequence<Item.ID>) {
+        let ids = Set(ids)
+        downloads.removeAll { ids.contains($0.id) }
         save()
-        if active?.id == id { return stopActive(.delete) }
-        storage.remove(id)
+        for id in ids where id != active?.id { storage.remove(id) }
+        if let id = active?.id, ids.contains(id) { stopActive(.delete) }
     }
 
     /// The saved picture of a download, `.primary` or `.backdrop`, as a file url.
@@ -223,6 +251,15 @@ public final class Downloads {
     }
 
     // MARK: queue
+
+    /// Adds the playable ones of `new` not already here, then saves once and starts the queue.
+    private func enqueue(_ new: [Download]) {
+        let new = new.filter { $0.item.type.isPlayable && self[$0.id] == nil }
+        guard !new.isEmpty else { return }
+        downloads += new
+        save()
+        pump()
+    }
 
     /// Starts the next queued download if none is running. In the background only a prepared original can
     /// start, as a background task; anything else waits for the app to come back.
@@ -450,13 +487,14 @@ public final class Downloads {
     /// Holds a kept series at its next unwatched episodes: queues those missing, deletes downloaded ones before them.
     private func keepUp(_ seriesID: Item.ID) async {
         guard let client, let next = try? await client.unwatchedEpisodes(of: seriesID, limit: settings.keptEpisodes) else { return }
-        let order = { (item: Item) in [item.parentIndexNumber ?? 0, item.indexNumber ?? 0] }
-        let watchedBefore = next.first.map(order)
-        for download in downloads where download.item.seriesID == seriesID && !next.contains(where: { $0.id == download.id }) {
-            let behind = watchedBefore.map { order(download.item).lexicographicallyPrecedes($0) } ?? true
-            if download.isWatched || (behind && download.item.parentIndexNumber != 0) { delete(download.id) }
+        let watchedBefore = next.first?.airingOrder
+        let stale = downloads.filter { download in
+            guard download.item.seriesID == seriesID, !next.contains(where: { $0.id == download.id }) else { return false }
+            let behind = watchedBefore.map { download.item.airingOrder.lexicographicallyPrecedes($0) } ?? true
+            return download.isWatched || (behind && download.item.parentIndexNumber != 0)
         }
-        next.filter { self[$0.id] == nil }.forEach { download($0) }
+        delete(stale.map(\.id))
+        download(next)
     }
 
     // MARK: housekeeping
