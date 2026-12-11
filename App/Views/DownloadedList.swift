@@ -53,25 +53,25 @@ enum DownloadSort: String, CaseIterable, Identifiable {
     }
 }
 
-/// A titled poster grid of downloaded titles; while `selection` is non-nil, tapping picks cards instead of opening them.
-struct DownloadGrid: View {
-    let title: String
+/// Every downloaded title as one row each, newest or largest first as sorted; while `selection` is non-nil, tapping picks rows.
+struct DownloadedList: View {
     let titles: [DownloadedTitle]
     @Binding var selection: Set<Item.ID>?
 
     var body: some View {
         if !titles.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                SectionHeader(title: title)
-                CardGrid {
-                    ForEach(titles) { DownloadedTitleCard(title: $0, selection: $selection) }
+            VStack(alignment: .leading, spacing: 12) {
+                SectionHeader(title: "Downloaded")
+                LazyVStack(spacing: 10) {
+                    ForEach(titles) { DownloadedRow(title: $0, selection: $selection) }
                 }
+                .padding(.horizontal, Metrics.screenPadding)
             }
         }
     }
 }
 
-private struct DownloadedTitleCard: View {
+private struct DownloadedRow: View {
     @Environment(AppModel.self) private var model
     let title: DownloadedTitle
     @Binding var selection: Set<Item.ID>?
@@ -80,14 +80,13 @@ private struct DownloadedTitleCard: View {
         if let selected = selection {
             let isSelected = selected.contains(title.id)
             Button { selection?.formSymmetricDifference([title.id]) } label: {
-                CardFace(item: title.item, width: nil, caption: title.caption)
-                    .opacity(isSelected ? 1 : 0.7)
-                    .overlay(alignment: .topTrailing) { SelectionMark(selected: isSelected) }
+                face.overlay(alignment: .trailing) { SelectionMark(selected: isSelected) }
             }
             .cardButtonStyle()
             .accessibilityAddTraits(isSelected ? .isSelected : [])
         } else {
-            ItemCard(item: title.item, width: nil, caption: title.caption)
+            NavigationLink(value: title.item) { face }
+                .cardButtonStyle()
                 .contextMenu {
                     if title.seasons.count > 1 {
                         ForEach(title.seasons) { season in
@@ -102,6 +101,19 @@ private struct DownloadedTitleCard: View {
                 }
         }
     }
+
+    private var face: some View {
+        HStack(spacing: 14) {
+            Artwork(item: title.item, style: .poster, corner: Metrics.cardCorner - 4)
+                .frame(width: Metrics.downloadThumbWidth / 2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title.item.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(2)
+                Text(title.caption).font(.caption).foregroundStyle(Color.imbueSecondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+    }
 }
 
 private struct SelectionMark: View {
@@ -111,7 +123,6 @@ private struct SelectionMark: View {
         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
             .font(.title3)
             .foregroundStyle(selected ? Color.imbueAccent : .white, .black.opacity(0.45))
-            .shadow(color: .black.opacity(0.4), radius: 4)
             .padding(8)
     }
 }

@@ -2,8 +2,8 @@ import DownloadKit
 import ServerKit
 import SwiftUI
 
-/// Everything kept for offline: the storage it takes, what is still coming, what was being watched, then movies and
-/// shows as poster grids. Reads only the downloads store, so it works offline.
+/// Everything kept for offline: the storage it takes, the queue, then every downloaded title in one list.
+/// Reads only the downloads store, so it works offline.
 struct DownloadsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("downloadSort") private var sort = DownloadSort.recent
@@ -15,22 +15,15 @@ struct DownloadsView: View {
         let downloads = model.downloads
         let library = model.offline
         let watched = library.downloads.filter(\.isWatched)
-        let movies = sort.sorted(library.movies.map(DownloadedTitle.init(movie:)))
-        let shows = sort.sorted(library.shows.map { show in
+        let movies = library.movies.map(DownloadedTitle.init(movie:))
+        let shows = library.shows.map { show in
             DownloadedTitle(show: show, keeping: downloads.keptSeries.contains(show.id) ? downloads.settings.keptEpisodes : nil)
-        })
+        }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 StorageBar().padding(.horizontal, Metrics.screenPadding)
                 ActiveDownloads(downloads: downloads.downloads.filter { $0.state != .completed })
-                if !library.resume.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Continue Watching")
-                        HeroCarousel(items: library.resume)
-                    }
-                }
-                DownloadGrid(title: "Movies", titles: movies, selection: $selection)
-                DownloadGrid(title: "Shows", titles: shows, selection: $selection)
+                DownloadedList(titles: sort.sorted(movies + shows), selection: $selection)
             }
             .padding(.vertical, 12)
         }

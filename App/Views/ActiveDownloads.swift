@@ -2,42 +2,20 @@ import DownloadKit
 import ServerKit
 import SwiftUI
 
-/// Downloads still coming as cards with their progress; a queue with nothing running leads with its first, and the
-/// rest of the queue folds into one line.
+/// The whole queue in order, each with its progress.
 struct ActiveDownloads: View {
     let downloads: [Download]
-    @State private var showsQueue = false
 
     var body: some View {
-        let queued = downloads.filter { $0.state == .queued }
-        let running = downloads.filter { $0.state != .queued }
-        let shown = running.isEmpty ? Array(queued.prefix(1)) : running
-        let waiting = running.isEmpty ? Array(queued.dropFirst()) : queued
         if !downloads.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 SectionHeader(title: "Downloading")
                 VStack(spacing: 10) {
-                    ForEach(shown) { ActiveDownloadCard(download: $0) }
-                    if showsQueue { ForEach(waiting) { ActiveDownloadCard(download: $0) } }
-                    if !waiting.isEmpty { queueToggle(count: waiting.count) }
+                    ForEach(downloads) { ActiveDownloadCard(download: $0) }
                 }
                 .padding(.horizontal, Metrics.screenPadding)
             }
         }
-    }
-
-    private func queueToggle(count: Int) -> some View {
-        Button { withAnimation(.easeInOut(duration: 0.2)) { showsQueue.toggle() } } label: {
-            HStack(spacing: 6) {
-                Text(showsQueue ? "Hide queue" : "\(count) more queued")
-                Image(systemName: "chevron.down").rotationEffect(.degrees(showsQueue ? 180 : 0))
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(Color.imbueAccent)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .cardButtonStyle()
     }
 }
 
