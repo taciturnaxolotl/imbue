@@ -48,18 +48,23 @@ struct OfflineLabel: View {
     }
 }
 
-/// Refreshes every screen online; offline it asks whether the server is back, which reloads them if so.
+/// Refreshes every screen online; offline it asks whether the server is back. Spins while it works, at least one turn.
 struct RefreshButton: View {
     @Environment(AppModel.self) private var model
-    @State private var spins = 0
+    @State private var spinning = false
 
     var body: some View {
         Button("Refresh", systemImage: "arrow.clockwise") {
-            spins += 1
-            if model.isOffline { Task { await model.connectivity.check() } } else { model.refresh() }
+            spinning = true
+            Task {
+                async let turn: Void = Task.sleep(for: .seconds(0.8))
+                if model.isOffline { await model.connectivity.check() } else { model.refresh() }
+                try? await turn
+                spinning = false
+            }
         }
-        .symbolEffect(.rotate, value: spins)
-        .disabled(model.connectivity.isChecking)
+        .symbolEffect(.rotate.clockwise, options: .repeat(.continuous), isActive: spinning || model.connectivity.isChecking)
+        .disabled(spinning)
     }
 }
 
