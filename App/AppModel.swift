@@ -1,4 +1,5 @@
 import AetherEngine
+import DownloadKit
 import Foundation
 import PlayerKit
 import ServerKit
@@ -14,6 +15,7 @@ final class AppModel {
     /// Bumped when watch state changes (a played or favorite flag, a playback session) so browse screens refetch.
     var libraryRevision = 0
     let player: Player
+    let downloads = Downloads()
     var settings = PlayerSettings.load() {
         didSet { settings.save() }
     }
@@ -27,8 +29,12 @@ final class AppModel {
         } catch {
             fatalError("AetherEngine failed to start: \(error)")
         }
-        player.onSessionEnded = { [weak self] in self?.libraryRevision += 1 }
+        player.onSessionEnded = { [weak self] ended in
+            self?.libraryRevision += 1
+            self?.downloads.sessionEnded(ended.item.id, at: ended.position, reported: ended.reported)
+        }
         client = Keychain.session.map { JellyfinClient(session: $0) }
+        downloads.connect(client)
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
     }
 
@@ -36,6 +42,7 @@ final class AppModel {
         let session = try await JellyfinClient.login(to: server, username: username, password: password, device: Self.device)
         Keychain.session = session
         client = JellyfinClient(session: session)
+        downloads.connect(client)
         recentServers = [session.server.absoluteString] + recentServers.filter { $0 != session.server.absoluteString }.prefix(4)
     }
 
@@ -49,9 +56,10 @@ final class AppModel {
         let reports = player.stop()
         let old = client
         // The Stopped report needs the token, so the logout waits for it.
-        Task { await reports?.value; await old?.logout() }
+        Task { _ = await reports?.value; await old?.logout() }
         Keychain.session = nil
         client = nil
+        downloads.connect(nil)
     }
 
     /// Sets a played or favorite flag on the server, then refreshes browse screens.
@@ -69,11 +77,16 @@ final class AppModel {
     /// The `playSource` id playback was started from, for the player to zoom out of.
     private(set) var playSource: String?
 
-    /// Starts an item, replacing whatever plays. `from` overrides the item's resume point; pass 0 to start over.
+    /// Starts an item, replacing whatever plays: its download if there is one, else from the server.
+    /// `from` overrides the item's resume point; pass 0 to start over.
     func play(_ item: Item, from start: TimeInterval? = nil, source: String? = nil) {
         guard let client else { return }
         playSource = source
-        player.play(item, from: start, client: client, settings: settings)
+        if let plan = downloads.localPlayback(for: item, from: start) {
+            player.play(plan, client: client, settings: settings)
+        } else {
+            player.play(item, from: start, client: client, settings: settings)
+        }
     }
 
     func stopPlayback() {

@@ -6,6 +6,13 @@ public struct SidecarSubtitle: Sendable, Hashable {
     public let url: URL
     public let name: String
     public let language: String?
+
+    public init(streamIndex: Int, url: URL, name: String, language: String?) {
+        self.streamIndex = streamIndex
+        self.url = url
+        self.name = name
+        self.language = language
+    }
 }
 
 /// How much of the original the client asks for. Anything below the file's bitrate makes Jellyfin transcode.
@@ -140,6 +147,19 @@ public struct PlaybackPlan: Sendable {
             .filter { $0.name != "SubtitleMethod" }
             .map { $0.name == "SubtitleStreamIndex" ? URLQueryItem(name: $0.name, value: "-1") : $0 }
         return parts.url ?? url
+    }
+}
+
+extension PlaybackPlan {
+    /// A file on disk, such as a download, played as is: its default tracks, subtitles from local files, no server session.
+    public init(local file: URL, item: Item, mediaSource: MediaSource, sidecarSubtitles: [SidecarSubtitle],
+                startPosition: TimeInterval?, segments: [MediaSegment]) {
+        let audio = mediaSource.audioStream
+        self.init(request: PlaybackRequest(item: item, mediaSourceID: mediaSource.id, startPosition: startPosition, audio: audio?.index),
+                  mediaSource: mediaSource, delivery: .directPlay, streamURL: file, headers: [:], playSessionID: nil,
+                  sidecarSubtitles: sidecarSubtitles, audioStream: audio,
+                  subtitleStream: mediaSource.streams(.subtitle).first { $0.index == mediaSource.defaultSubtitleStreamIndex },
+                  segments: segments)
     }
 }
 

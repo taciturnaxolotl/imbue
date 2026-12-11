@@ -16,18 +16,20 @@ final class PlaybackReporter {
 
     private let plan: PlaybackPlan
     private let send: AsyncStream<(PlaybackProgress.Kind, PlaybackProgress)>.Continuation
-    private let drain: Task<Void, Never>
+    private let drain: Task<Bool, Never>
     private var heartbeat: Task<Void, Never>?
 
     /// Reports `start` once `previous` has drained, then `read()` every `interval` until stopped or nil.
-    init(client: JellyfinClient, plan: PlaybackPlan, after previous: Task<Void, Never>?, start: State,
+    init(client: JellyfinClient, plan: PlaybackPlan, after previous: Task<Bool, Never>?, start: State,
          every interval: Duration = .seconds(10), read: @escaping @MainActor () -> State?) {
         let (stream, continuation) = AsyncStream<(PlaybackProgress.Kind, PlaybackProgress)>.makeStream()
         self.plan = plan
         send = continuation
         drain = Task {
-            await previous?.value
-            for await (kind, progress) in stream { try? await client.report(kind, progress) }
+            _ = await previous?.value
+            var delivered = false
+            for await (kind, progress) in stream { delivered = (try? await client.report(kind, progress)) != nil }
+            return delivered
         }
         continuation.yield((.start, report(start)))
         heartbeat = Task { [weak self] in
@@ -43,8 +45,8 @@ final class PlaybackReporter {
         send.yield((.progress, report(state)))
     }
 
-    /// Sends `stop` last; the returned task finishes once the server has every report.
-    func stop(_ state: State) -> Task<Void, Never> {
+    /// Sends `stop` last; the returned task finishes once every report is sent, true if the server got the `stop`.
+    func stop(_ state: State) -> Task<Bool, Never> {
         heartbeat?.cancel()
         send.yield((.stop, report(state)))
         send.finish()

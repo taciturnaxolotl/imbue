@@ -1,0 +1,89 @@
+import Foundation
+
+/// A transcode to one fragmented MP4 file with a single audio track: HEVC video, AAC audio.
+public struct FileTranscode: Codable, Sendable, Hashable {
+    public var maxWidth: Int
+    public var videoBitrate: Int
+    public var audioBitrate: Int
+    public var audioChannels: Int
+    /// A Jellyfin audio stream index, or nil for the server's default.
+    public var audioStreamIndex: Int?
+    /// A picture subtitle burned into the video.
+    public var burnInSubtitle: Int?
+
+    public init(maxWidth: Int, videoBitrate: Int, audioBitrate: Int, audioChannels: Int, audioStreamIndex: Int?, burnInSubtitle: Int?) {
+        self.maxWidth = maxWidth
+        self.videoBitrate = videoBitrate
+        self.audioBitrate = audioBitrate
+        self.audioChannels = audioChannels
+        self.audioStreamIndex = audioStreamIndex
+        self.burnInSubtitle = burnInSubtitle
+    }
+
+    public var bitrate: Int { videoBitrate + audioBitrate }
+}
+
+extension JellyfinClient {
+    /// Sent with every download request.
+    public var headers: [String: String] { transport.headers }
+
+    /// The original file, as stored. Only for users whose policy allows content downloading.
+    public func downloadURL(_ id: Item.ID) -> URL {
+        transport.url("Items/\(id)/Download")
+    }
+
+    /// `transcode` as one fragmented MP4, from `start` seconds in. A restarted transcode numbers its
+    /// fragments and timestamps from zero again. Jellyfin keys a progressive transcode's file on the play
+    /// session and serves an existing one from its start whatever else was asked, so each request gets its own.
+    public func transcodeURL(_ id: Item.ID, source: MediaSource.ID, _ transcode: FileTranscode, from start: TimeInterval) -> URL {
+        // Stream copy would start a resumed part on a keyframe before `start`, not at it.
+        transport.url("Videos/\(id)/stream.mp4", [
+            "static": "false", "mediaSourceId": source, "playSessionId": UUID().uuidString,
+            "videoCodec": "hevc", "audioCodec": "aac", "allowVideoStreamCopy": "false", "allowAudioStreamCopy": "false",
+            "maxWidth": String(transcode.maxWidth), "videoBitRate": String(transcode.videoBitrate),
+            "audioBitRate": String(transcode.audioBitrate), "audioChannels": String(transcode.audioChannels),
+            "audioStreamIndex": transcode.audioStreamIndex.map(String.init),
+            "subtitleStreamIndex": transcode.burnInSubtitle.map(String.init),
+            "subtitleMethod": transcode.burnInSubtitle == nil ? nil : "Encode",
+            // Jellyfin's ffmpeg -ss takes milliseconds and truncates, so a start on a frame keeps that frame.
+            "startTimeTicks": start > 0 ? String(Int64(start * Ticks.perSecond)) : nil,
+        ])
+    }
+
+    /// A text subtitle stream converted to WebVTT by the server.
+    public func subtitleURL(_ id: Item.ID, source: MediaSource.ID, stream index: Int) -> URL {
+        transport.url("Videos/\(id)/\(source)/Subtitles/\(index)/0/Stream.vtt")
+    }
+
+    /// Records where the viewer got to outside a playback session, such as offline.
+    public func saveProgress(_ id: Item.ID, position: TimeInterval, played: Bool) async throws {
+        struct Body: Encodable { let playbackPositionTicks: Int64; let played: Bool }
+        try await transport.send("POST", "UserItems/\(id)/UserData", query: ["userId": session.user.id],
+                                 body: Body(playbackPositionTicks: played ? 0 : Ticks.ticks(position), played: played))
+    }
+}
+
+extension MediaSource {
+    /// This source as a `FileTranscode` of it plays: the video at 0, the one kept audio track at 1 as `codec` with
+    /// `channels`, then `subtitles` (Jellyfin indices, in order) as external files from 2. Nothing else survives.
+    public func transcodedFile(audio: Int?, codec: String, channels: Int, subtitles: [Int]) -> MediaSource {
+        var file = self
+        let kept = streams(.audio).first { $0.index == audio } ?? audioStream
+        let texts = subtitles.compactMap { index in streams.first { $0.index == index } }
+        var renumbered = [videoStream, kept].compactMap { $0 } + texts
+        for i in renumbered.indices {
+            renumbered[i].index = i
+            if renumbered[i].type == .subtitle { renumbered[i].isExternal = true }
+            if renumbered[i].type == .audio {
+                renumbered[i].codec = codec
+                renumbered[i].channels = channels
+            }
+        }
+        file.mediaStreams = renumbered
+        file.container = "mp4"
+        file.transcodingURL = nil
+        file.defaultAudioStreamIndex = renumbered.first { $0.type == .audio }?.index
+        file.defaultSubtitleStreamIndex = texts.firstIndex { $0.index == defaultSubtitleStreamIndex }.map { renumbered.count - texts.count + $0 }
+        return file
+    }
+}

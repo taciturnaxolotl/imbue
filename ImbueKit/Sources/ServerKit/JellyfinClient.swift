@@ -152,6 +152,15 @@ public struct JellyfinClient: Sendable {
         try await list("Shows/\(seriesID)/Episodes", ["seasonId": seasonID])
     }
 
+    /// The series' first `limit` unplayed episodes in airing order, specials left out.
+    public func unwatchedEpisodes(of seriesID: Item.ID, limit: Int) async throws -> [Item] {
+        let episodes = try await list("Items", [
+            "parentId": seriesID, "includeItemTypes": "Episode", "recursive": "true", "filters": "IsUnplayed",
+            "isMissing": "false", "sortBy": "ParentIndexNumber,IndexNumber", "limit": String(limit + 20),
+        ])
+        return Array(episodes.filter { $0.parentIndexNumber != 0 }.prefix(limit))
+    }
+
     /// Resume, next up, the latest in each video library and favorites, all at once; only the library list is required.
     public func home() async throws -> Home {
         async let resume = (try? self.resume()) ?? []
@@ -196,18 +205,25 @@ public struct JellyfinClient: Sendable {
     public struct Account: Sendable, Hashable {
         public let imageURL: URL?
         public let isAdministrator: Bool
+        /// Whether the server lets this user fetch original files (`Items/{id}/Download`).
+        public let canDownload: Bool
         public let serverVersion: String
     }
 
     public func account() async throws -> Account {
-        struct Me: Decodable { struct Policy: Decodable { let isAdministrator: Bool }; let primaryImageTag: String?; let policy: Policy? }
+        struct Me: Decodable {
+            struct Policy: Decodable { let isAdministrator: Bool; let enableContentDownloading: Bool? }
+            let primaryImageTag: String?
+            let policy: Policy?
+        }
         async let me: Me = transport.get("Users/Me")
         async let info: ServerInfo = transport.get("System/Info/Public")
         let (user, server) = try await (me, info)
         let image = user.primaryImageTag.map {
             transport.url("Users/\(session.user.id)/Images/Primary", ["tag": $0, "maxWidth": "240", "quality": "90"])
         }
-        return Account(imageURL: image, isAdministrator: user.policy?.isAdministrator ?? false, serverVersion: server.version)
+        return Account(imageURL: image, isAdministrator: user.policy?.isAdministrator ?? false,
+                       canDownload: user.policy?.enableContentDownloading ?? false, serverVersion: server.version)
     }
 
     /// The server's own web dashboard.

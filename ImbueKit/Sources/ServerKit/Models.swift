@@ -47,8 +47,11 @@ public struct UserData: Codable, Sendable, Hashable {
     }
 
     public var resumePosition: TimeInterval? {
-        guard let ticks = playbackPositionTicks, ticks > 0 else { return nil }
-        return Ticks.seconds(ticks)
+        get {
+            guard let ticks = playbackPositionTicks, ticks > 0 else { return nil }
+            return Ticks.seconds(ticks)
+        }
+        set { playbackPositionTicks = newValue.map(Ticks.ticks) }
     }
 }
 
@@ -201,6 +204,8 @@ public struct Page<Element: Sendable & Decodable>: Sendable, Decodable {
 public struct MediaSource: Codable, Sendable, Hashable, Identifiable {
     public let id: String
     public var path: String?
+    /// "mkv", or a list like "mov,mp4,m4a" for formats ffprobe names together.
+    public var container: String?
     public var size: Int64?
     public var bitrate: Int?
     public var mediaStreams: [MediaStream]?
@@ -237,7 +242,7 @@ public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
         case other
     }
 
-    public let index: Int
+    public internal(set) var index: Int
     public let type: Kind
     public var codec: String?
     public var language: String?
@@ -257,7 +262,7 @@ public struct MediaStream: Codable, Sendable, Hashable, Identifiable {
 
     public var id: Int { index }
     /// Embedded picture subtitles (PGS, VobSub, DVB), which a transcode has to burn in.
-    var isBitmapSubtitle: Bool {
+    public var isBitmapSubtitle: Bool {
         isExternal != true && DeviceProfile.bitmapSubtitles.contains(codec?.lowercased() ?? "")
     }
     public var label: String { displayTitle ?? title ?? language ?? codec ?? "Track \(index)" }

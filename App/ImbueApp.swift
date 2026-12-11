@@ -1,3 +1,4 @@
+import DownloadKit
 import PlayerKit
 import ServerKit
 import SwiftUI
@@ -16,6 +17,9 @@ struct ImbueApp: App {
     var body: some Scene {
         WindowGroup {
             AppRoot().environment(model)
+        }
+        .backgroundTask(.urlSession(Downloads.sessionIdentifier)) {
+            await model.downloads.handleBackgroundEvents()
         }
     }
 }

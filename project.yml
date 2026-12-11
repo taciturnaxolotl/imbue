@@ -30,6 +30,8 @@ targets:
         product: ServerKit
       - package: ImbueKit
         product: PlayerKit
+      - package: ImbueKit
+        product: DownloadKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: sh.dunkirk.imbue

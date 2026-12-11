@@ -1,8 +1,8 @@
 import Foundation
 
 /// A stretch of an item the server marked as skippable: an intro, recap, credits and the like.
-public struct MediaSegment: Decodable, Sendable, Hashable, Identifiable {
-    public enum Kind: String, Decodable, Sendable, LenientDecodable {
+public struct MediaSegment: Codable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Codable, Sendable, LenientDecodable {
         case intro = "Intro"
         case outro = "Outro"
         case recap = "Recap"

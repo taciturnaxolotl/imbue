@@ -6,6 +6,14 @@ import ServerKit
 import UIKit
 #endif
 
+/// How a reported session ended.
+public struct EndedSession: Sendable {
+    public let item: Item
+    public let position: TimeInterval
+    /// Whether the server got the stop report; false when it was unreachable.
+    public let reported: Bool
+}
+
 /// The app's one engine, and the bridge between Jellyfin and it: negotiates a plan, picks load options,
 /// maps Jellyfin stream indices onto engine tracks, and reports progress back to the server.
 @MainActor
@@ -40,13 +48,13 @@ public final class Player {
     public private(set) var error: String?
     /// The skippable segment under the playhead, if any.
     public private(set) var skippableSegment: MediaSegment?
-    /// Called once the server has the last report of a session that ended, so watch state can be refetched.
-    @ObservationIgnored public var onSessionEnded: (@MainActor () -> Void)?
+    /// Called once a session that ended has sent its last report, so watch state can be refetched, or kept for later when offline.
+    @ObservationIgnored public var onSessionEnded: (@MainActor (EndedSession) -> Void)?
 
     /// The load in flight, nil once it lands: a first play, a renegotiation or a foreground restore. Each replaces the last.
     @ObservationIgnored private var load: Task<Void, Never>?
     /// The last ended session's reports, which the next session's wait behind.
-    @ObservationIgnored private var lastReports: Task<Void, Never>?
+    @ObservationIgnored private var lastReports: Task<Bool, Never>?
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
     /// The clock's last reading, to tell entering a segment forwards from seeking back into it.
     @ObservationIgnored private var playhead: TimeInterval = 0
@@ -131,6 +139,17 @@ public final class Player {
     /// Ends whatever played, then negotiates a plan for the item and starts it. Playback resumes from the
     /// item's own resume point (PlaybackInfo carries none) unless `position` overrides it; 0 starts over.
     public func play(_ item: Item, from position: TimeInterval? = nil, client: JellyfinClient, settings: PlayerSettings) {
+        begin(item, client: client, settings: settings) {
+            try await client.playbackPlan(PlaybackRequest(item: item, startPosition: position), quality: settings.streamingQuality)
+        }
+    }
+
+    /// Plays a plan made without asking the server, such as a downloaded file's. It reports like any other.
+    public func play(_ plan: PlaybackPlan, client: JellyfinClient, settings: PlayerSettings) {
+        begin(plan.item, client: client, settings: settings) { plan }
+    }
+
+    private func begin(_ item: Item, client: JellyfinClient, settings: PlayerSettings, plan: @escaping @MainActor () async throws -> PlaybackPlan) {
         EngineLog.emit("[imbue] play requested: \(item.name)", category: .engine)
         stop()
         error = nil
@@ -138,10 +157,7 @@ public final class Player {
         autoSkipped = []
         let context = Context(client: client, settings: settings)
         phase = .negotiating(item, context)
-        run {
-            let request = PlaybackRequest(item: item, startPosition: position)
-            try await self.start(client.playbackPlan(request, quality: settings.streamingQuality), context)
-        }
+        run { try await self.start(plan(), context) }
     }
 
     public func select(audio stream: MediaStream) {
@@ -178,9 +194,9 @@ public final class Player {
     }
 
     /// Ends playback, including one still negotiating, telling the server where the viewer stopped.
-    /// The returned task finishes once the server has every report.
+    /// The returned task finishes once every report is sent, true if the server got the last.
     @discardableResult
-    public func stop() -> Task<Void, Never>? {
+    public func stop() -> Task<Bool, Never>? {
         load?.cancel()
         load = nil
         endReporting()
@@ -291,15 +307,16 @@ public final class Player {
         }
     }
 
-    /// Ends the reported session, if one is running, and calls `onSessionEnded` once the server has its last report.
+    /// Ends the reported session, if one is running, and calls `onSessionEnded` once its last report is sent.
     private func endReporting() {
-        guard let reporter = session?.reporter else { return }
+        guard let session, let reporter = session.reporter else { return }
         update { $0.reporter = nil }
-        let drain = reporter.stop(state())
+        let last = state()
+        let drain = reporter.stop(last)
         lastReports = drain
         Task { [weak self] in
-            await drain.value
-            self?.onSessionEnded?()
+            let reported = await drain.value
+            self?.onSessionEnded?(EndedSession(item: session.plan.item, position: last.position, reported: reported))
         }
     }
 

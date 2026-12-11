@@ -4,7 +4,7 @@ import ServerKit
 /// The viewer's playback choices. Track languages are not here: Jellyfin already picks default
 /// audio and subtitle streams from the user's server profile, so the server stays the one place
 /// those live.
-public struct PlayerSettings: Codable, Sendable, Equatable {
+public struct PlayerSettings: StoredSettings, Sendable, Equatable {
     /// What to do when playback enters an intro, recap, credits or similar segment the server marked.
     public enum SegmentSkipping: String, Codable, Sendable {
         /// Offer a skip button.
@@ -28,18 +28,5 @@ public struct PlayerSettings: Codable, Sendable, Equatable {
 
     public init() {}
 
-    private static let key = "playerSettings"
-
-    /// Saved values over the defaults, so a setting added since the last save doesn't reset the rest.
-    public static func load(from defaults: UserDefaults = .standard) -> PlayerSettings {
-        guard let data = defaults.data(forKey: key),
-              let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let fresh = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(PlayerSettings())) as? [String: Any],
-              let merged = try? JSONSerialization.data(withJSONObject: fresh.merging(saved) { $1 }) else { return PlayerSettings() }
-        return (try? JSONDecoder().decode(PlayerSettings.self, from: merged)) ?? PlayerSettings()
-    }
-
-    public func save(to defaults: UserDefaults = .standard) {
-        defaults.set(try? JSONEncoder().encode(self), forKey: Self.key)
-    }
+    public static let defaultsKey = "playerSettings"
 }
