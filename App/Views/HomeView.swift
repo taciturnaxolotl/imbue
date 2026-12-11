@@ -6,7 +6,11 @@ struct HomeView: View {
     @State private var editing = false
 
     var body: some View {
-        Loader(refreshable: true) { try await $0.home() } offline: { $0.home } content: { home in
+        Loader(refreshable: true) { client in
+            let home = try await client.home()
+            HomeCache.save(home)
+            return home
+        } offline: { HomeCache.load() ?? $0.home } content: { home in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                     ForEach(model.homeLayout.visibleRows(libraries: home.latest.map(\.library.id)), id: \.self) { row in
@@ -27,8 +31,10 @@ struct HomeView: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if model.isOffline { OfflineLabel() }
                     RefreshButton()
-                    // Offline Home has no libraries, so editing it would lose their places.
-                    if !model.isOffline { Button("Edit Home", systemImage: "slider.horizontal.3") { editing = true } }
+                    // A Home built from downloads alone has no libraries, so editing it would lose their places.
+                    if !model.isOffline || !home.latest.isEmpty {
+                        Button("Edit Home", systemImage: "slider.horizontal.3") { editing = true }
+                    }
                 }
             }
             .sheet(isPresented: $editing) {

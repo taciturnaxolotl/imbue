@@ -1,3 +1,4 @@
+import ServerKit
 import SwiftUI
 
 extension View {
@@ -58,5 +59,31 @@ struct RefreshButton: View {
         }
         .symbolEffect(.rotate, value: spins)
         .disabled(model.connectivity.isChecking)
+    }
+}
+
+extension View {
+    /// Greys out and disables something that needs the server while offline, so screens keep their layout.
+    func offlineDimmed(_ item: Item) -> some View {
+        modifier(OfflineDimmed(item: item, available: nil))
+    }
+
+    func offlineDimmed(available: Bool) -> some View {
+        modifier(OfflineDimmed(item: nil, available: available))
+    }
+}
+
+private struct OfflineDimmed: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let item: Item?
+    let available: Bool?
+
+    func body(content: Content) -> some View {
+        let usable = !model.isOffline || (available ?? item.map(model.offline.has) ?? true)
+        content
+            .opacity(usable ? 1 : 0.35)
+            .saturation(usable ? 1 : 0)
+            .disabled(!usable)
+            .animation(.easeOut(duration: 0.2), value: usable)
     }
 }

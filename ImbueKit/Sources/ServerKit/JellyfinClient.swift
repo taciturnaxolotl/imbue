@@ -38,8 +38,8 @@ public enum ImageKind: String, Sendable {
 }
 
 /// The home screen's rows.
-public struct Home: Sendable {
-    public struct Latest: Sendable {
+public struct Home: Sendable, Codable {
+    public struct Latest: Sendable, Codable {
         public let library: Item
         public let items: [Item]
     }

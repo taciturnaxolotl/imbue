@@ -51,6 +51,7 @@ struct HeroCard: View {
         #if !os(tvOS)
         .overlay(alignment: .top) { playButton }
         #endif
+        .offlineDimmed(item)
     }
 
     /// Touch plays straight from the glyph; a sibling of the link so VoiceOver reaches it and pressing it leaves the card be.

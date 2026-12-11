@@ -130,6 +130,7 @@ struct ItemCard: View {
     var body: some View {
         NavigationLink(value: item) { CardFace(item: item, style: style, width: width, caption: caption) }
             .cardButtonStyle()
+            .offlineDimmed(item)
     }
 }
 
@@ -179,6 +180,7 @@ struct SectionHeader: View {
                     Text("See All").font(.subheadline.weight(.medium)).foregroundStyle(Color.imbueAccent)
                 }
                 .buttonStyle(.plain)
+                .offlineDimmed(available: destination.worksOffline)
             }
         }
         .padding(.horizontal, Metrics.screenPadding)

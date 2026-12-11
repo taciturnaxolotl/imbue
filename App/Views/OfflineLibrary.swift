@@ -35,6 +35,15 @@ final class OfflineLibrary {
         shows = bySeries.values.map(Self.show).sorted { $0.series.name < $1.series.name }
     }
 
+    /// Whether opening this works offline: a downloaded title, or a show or season with downloaded episodes.
+    func has(_ item: Item) -> Bool {
+        switch item.type {
+        case .series: shows.contains { $0.id == item.id }
+        case .season: shows.contains { $0.episodes.contains { $0.item.seasonID == item.id } }
+        default: downloads.contains { $0.id == item.id }
+        }
+    }
+
     /// Started and not finished, newest download first.
     var resume: [Item] {
         downloads.sorted { $0.addedAt > $1.addedAt }.map(\.item).filter { $0.playedFraction != nil }
