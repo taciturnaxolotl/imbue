@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension View {
-    /// The Offline pill over a browse screen while the server is out of reach.
+    /// Says "Offline" beside a refresh that asks the server again, in the toolbar on iOS and as a pill on tvOS.
     func offlineBanner() -> some View {
         modifier(OfflineBanner())
     }
@@ -11,36 +11,52 @@ private struct OfflineBanner: ViewModifier {
     @Environment(AppModel.self) private var model
 
     func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbar {
+            if model.isOffline {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    OfflineLabel()
+                    RefreshButton()
+                }
+            }
+        }
+        #else
         content
             .safeAreaInset(edge: .top) {
-                if model.isOffline { OfflinePill().padding(.bottom, 8).transition(.move(edge: .top).combined(with: .opacity)) }
+                if model.isOffline {
+                    HStack(spacing: 12) { OfflineLabel(); RefreshButton() }
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .background(Color.imbueFill, in: .capsule)
+                        .padding(.bottom, 8)
+                }
             }
             .animation(.easeOut(duration: 0.25), value: model.isOffline)
+        #endif
     }
 }
 
-/// "Offline", with a Retry that asks the server again.
-private struct OfflinePill: View {
+/// "Offline" with its symbol, sized to sit among toolbar buttons.
+struct OfflineLabel: View {
+    var body: some View {
+        Label("Offline", systemImage: "wifi.slash")
+            .labelStyle(.titleAndIcon)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.imbueSecondary)
+            .fixedSize()
+    }
+}
+
+/// Refreshes every screen online; offline it asks whether the server is back, which reloads them if so.
+struct RefreshButton: View {
     @Environment(AppModel.self) private var model
+    @State private var spins = 0
 
     var body: some View {
-        HStack(spacing: 12) {
-            Label("Offline", systemImage: "wifi.slash")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-            Button { Task { await model.connectivity.check() } } label: {
-                Text("Retry")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.imbueAccent)
-                    .opacity(model.connectivity.isChecking ? 0 : 1)
-                    .overlay { if model.connectivity.isChecking { ProgressView() } }
-            }
-            .buttonStyle(.plain)
-            .disabled(model.connectivity.isChecking)
+        Button("Refresh", systemImage: "arrow.clockwise") {
+            spins += 1
+            if model.isOffline { Task { await model.connectivity.check() } } else { model.refresh() }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color.imbueFill, in: .capsule)
-        .overlay { Capsule().strokeBorder(Color.imbueAccent.opacity(0.35)) }
+        .symbolEffect(.rotate, value: spins)
+        .disabled(model.connectivity.isChecking)
     }
 }

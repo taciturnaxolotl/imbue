@@ -4,7 +4,6 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var editing = false
-    @State private var refreshes = 0
 
     var body: some View {
         Loader(refreshable: true) { try await $0.home() } offline: { $0.home } content: { home in
@@ -26,8 +25,8 @@ struct HomeView: View {
             #if os(iOS)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Refresh", systemImage: "arrow.clockwise") { refreshes += 1; model.refresh() }
-                        .symbolEffect(.rotate, value: refreshes)
+                    if model.isOffline { OfflineLabel() }
+                    RefreshButton()
                     // Offline Home has no libraries, so editing it would lose their places.
                     if !model.isOffline { Button("Edit Home", systemImage: "slider.horizontal.3") { editing = true } }
                 }
@@ -37,7 +36,9 @@ struct HomeView: View {
             }
             #endif
         }
+        #if os(tvOS)
         .offlineBanner()
+        #endif
         .navigationTitle("Home")
         .imbueScreen()
         .itemDestinations()
