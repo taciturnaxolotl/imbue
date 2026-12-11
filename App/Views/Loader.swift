@@ -26,7 +26,8 @@ struct Loader<Value: Sendable, Content: View>: View {
     }
 
     var body: some View {
-        if model.isOffline, let value = offline?(model.offline) {
+        // The cache answers offline with what the screen last showed; downloads stand in only when it has nothing.
+        if model.isOffline, !hasValue, let value = offline?(model.offline) {
             content(value)
         } else {
             online
@@ -47,8 +48,8 @@ struct Loader<Value: Sendable, Content: View>: View {
             }
         }
         // A failed background refetch keeps showing what was already there.
-        .task(id: [model.libraryRevision, attempt]) {
-            guard model.libraryRevision != loadedRevision else { return }
+        .task(id: [model.libraryRevision, attempt, model.isOffline ? 1 : 0]) {
+            guard model.libraryRevision != loadedRevision || !hasValue else { return }
             // A failure from before going offline shouldn't sit on screen while the server is asked again.
             if case .failure = result { result = nil }
             try? await fetch()
@@ -61,13 +62,18 @@ struct Loader<Value: Sendable, Content: View>: View {
         }
     }
 
+    private var hasValue: Bool {
+        if case .success = result { true } else { false }
+    }
+
     /// Shows the new value; a failure replaces the screen only when nothing loaded yet, and throws otherwise.
     private func fetch() async throws {
         let revision = model.libraryRevision
         do {
-            let value = try await load(client)
+            let usage = ResponseCache.Usage()
+            let value = try await ResponseCache.$usage.withValue(usage) { try await load(client) }
             guard !Task.isCancelled else { return }
-            model.connectivity.succeeded()
+            if usage.servedFromCache { model.connectivity.report(URLError(.notConnectedToInternet)) } else { model.connectivity.succeeded() }
             result = .success(value)
         } catch {
             guard !Task.isCancelled else { return }

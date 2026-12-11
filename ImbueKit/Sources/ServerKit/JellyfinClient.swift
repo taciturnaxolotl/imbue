@@ -257,7 +257,7 @@ public struct JellyfinClient: Sendable {
 
     /// Whether the server answers at all, from its cheapest unauthenticated endpoint.
     public func ping() async throws {
-        try await transport.send("GET", "System/Info/Public")
+        try await transport.send("GET", "System/Info/Public", cached: false)
     }
 
     /// The server's own web dashboard.

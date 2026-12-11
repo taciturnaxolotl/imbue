@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Observation
+import ServerKit
 
 /// Whether the server can be reached, judged from the network path and from how requests fare. While offline it asks
 /// the server again every so often, and says so once it answers.
@@ -37,6 +38,7 @@ final class Connectivity {
     func succeeded() {
         guard isOffline else { return }
         isOffline = false
+        ResponseCache.offline = false
         retries?.cancel()
         retries = nil
         onReconnect()
@@ -61,6 +63,7 @@ final class Connectivity {
 
     private func goOffline() {
         isOffline = true
+        ResponseCache.offline = true
         guard retries == nil else { return }
         retries = Task { [weak self] in
             while !Task.isCancelled {

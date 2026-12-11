@@ -23,21 +23,23 @@ struct ItemImage: View {
     let width: CGFloat
 
     var body: some View {
+        // The server's image, which the URL cache keeps offline too; the download's saved art if that fails.
+        let saved = model.downloads.localArtwork(for: item, kinds: kinds)
         let server = client.imageURL(item, preferring: kinds, maxWidth: Int(width * scale))
-        let url = model.isOffline
-            ? model.downloads.localArtwork(for: item, kinds: kinds) ?? server
-            : server ?? model.downloads.localArtwork(for: item, kinds: kinds)
+        image(server ?? saved) { failed in
+            if failed, server != nil, let saved { image(saved) { _ in placeholder(failed: true) } } else { placeholder(failed: failed) }
+        }
+    }
+
+    private func image(_ url: URL?, @ViewBuilder fallback: @escaping (Bool) -> some View) -> some View {
         AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
-            } else {
-                Rectangle().fill(Color.imbueFill).overlay {
-                    if url == nil || phase.error != nil {
-                        Image(systemName: item.type.isTV ? "tv" : "film")
-                            .font(.title2).foregroundStyle(.tertiary)
-                    }
-                }
-            }
+            if let image = phase.image { image.resizable().scaledToFill() } else { fallback(url == nil || phase.error != nil) }
+        }
+    }
+
+    private func placeholder(failed: Bool) -> some View {
+        Rectangle().fill(Color.imbueFill).overlay {
+            if failed { Image(systemName: item.type.isTV ? "tv" : "film").font(.title2).foregroundStyle(.tertiary) }
         }
     }
 }
@@ -180,7 +182,6 @@ struct SectionHeader: View {
                     Text("See All").font(.subheadline.weight(.medium)).foregroundStyle(Color.imbueAccent)
                 }
                 .buttonStyle(.plain)
-                .offlineDimmed(available: destination.worksOffline)
             }
         }
         .padding(.horizontal, Metrics.screenPadding)

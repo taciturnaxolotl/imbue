@@ -67,7 +67,7 @@ private struct DetailContent: View {
 
     @ViewBuilder private var episodes: some View {
         switch item.type {
-        case .series where model.isOffline:
+        case .series where detail.seasons.isEmpty && model.isOffline:
             DownloadedSeasons(episodes: detail.episodes)
         case .series:
             SeasonsAndEpisodes(seriesID: item.id, seasons: detail.seasons, initialSeasonID: detail.nextEpisode?.seasonID)

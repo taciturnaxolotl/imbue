@@ -66,6 +66,7 @@ final class AppModel {
         Keychain.session = nil
         client = nil
         downloads.connect(nil)
+        ResponseCache.clear()
     }
 
     /// Sets a played or favorite flag on the server, then refreshes browse screens.

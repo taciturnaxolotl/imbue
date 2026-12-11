@@ -64,27 +64,21 @@ struct RefreshButton: View {
 }
 
 extension View {
-    /// Greys out and disables something that needs the server while offline, so screens keep their layout.
+    /// Greys out, but leaves tappable, what isn't downloaded while offline, so screens keep their layout.
     func offlineDimmed(_ item: Item) -> some View {
-        modifier(OfflineDimmed(item: item, available: nil))
-    }
-
-    func offlineDimmed(available: Bool) -> some View {
-        modifier(OfflineDimmed(item: nil, available: available))
+        modifier(OfflineDimmed(item: item))
     }
 }
 
 private struct OfflineDimmed: ViewModifier {
     @Environment(AppModel.self) private var model
-    let item: Item?
-    let available: Bool?
+    let item: Item
 
     func body(content: Content) -> some View {
-        let usable = !model.isOffline || (available ?? item.map(model.offline.has) ?? true)
+        let usable = !model.isOffline || model.offline.has(item)
         content
-            .opacity(usable ? 1 : 0.35)
+            .opacity(usable ? 1 : 0.45)
             .saturation(usable ? 1 : 0)
-            .disabled(!usable)
             .animation(.easeOut(duration: 0.2), value: usable)
     }
 }

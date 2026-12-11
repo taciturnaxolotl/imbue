@@ -8,9 +8,6 @@ enum Shelf: Hashable {
     case nextUp
     case downloads
 
-    /// Only Downloads lists anything without the server.
-    var worksOffline: Bool { self == .downloads }
-
     var title: String {
         switch self {
         case .library(let library): library.name

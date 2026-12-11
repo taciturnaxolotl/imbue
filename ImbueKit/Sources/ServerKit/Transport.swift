@@ -87,7 +87,8 @@ struct Transport: Sendable {
     }
 
     @discardableResult
-    func send(_ method: String, _ path: String, query: [String: String?] = [:], body: (any Encodable)? = nil) async throws -> Data {
+    func send(_ method: String, _ path: String, query: [String: String?] = [:], body: (any Encodable)? = nil,
+              cached: Bool = true) async throws -> Data {
         var request = URLRequest(url: url(path, query))
         request.httpMethod = method
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
@@ -95,12 +96,21 @@ struct Transport: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSON.encoder.encode(body)
         }
-        let (data, response) = try await urlSession.data(for: request)
+        let isRead = cached && method == "GET" && body == nil
+        if isRead, ResponseCache.offline, let cached = ResponseCache.cached(for: request.url!) { return cached }
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await urlSession.data(for: request)
+        } catch where isRead && ResponseCache.isUnreachable(error) {
+            guard let cached = ResponseCache.cached(for: request.url!) else { throw error }
+            return cached
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 { throw JellyfinError.unauthorized }
         guard (200..<300).contains(status) else {
             throw JellyfinError.http(status: status, body: String(decoding: data, as: UTF8.self))
         }
+        if isRead { ResponseCache.store(data, for: request.url!) }
         return data
     }
 
