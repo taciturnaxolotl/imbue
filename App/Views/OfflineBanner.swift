@@ -48,23 +48,36 @@ struct OfflineLabel: View {
     }
 }
 
-/// Refreshes every screen online; offline it asks whether the server is back. Spins while it works, at least one turn.
+/// Refreshes every screen, first asking whether the server answers. Spins while it works, at least one turn, and
+/// shows a warning for a few seconds when the server couldn't be reached.
 struct RefreshButton: View {
     @Environment(AppModel.self) private var model
-    @State private var spinning = false
+    @State private var phase = Phase.idle
+
+    private enum Phase { case idle, spinning, failed }
 
     var body: some View {
-        Button("Refresh", systemImage: "arrow.clockwise") {
-            spinning = true
+        Button {
+            guard phase != .spinning else { return }
+            phase = .spinning
             Task {
                 async let turn: Void = Task.sleep(for: .seconds(0.8))
-                if model.isOffline { await model.connectivity.check() } else { model.refresh() }
+                await model.connectivity.check()
+                if !model.isOffline { model.refresh() }
                 try? await turn
-                spinning = false
+                withAnimation { phase = model.isOffline ? .failed : .idle }
+                guard phase == .failed else { return }
+                try? await Task.sleep(for: .seconds(2.5))
+                if phase == .failed { withAnimation { phase = .idle } }
             }
+        } label: {
+            Label(phase == .failed ? "Couldn't Reach Server" : "Refresh",
+                  systemImage: phase == .failed ? "exclamationmark.arrow.circlepath" : "arrow.clockwise")
+                .foregroundStyle(phase == .failed ? Color.orange : Color.primary)
+                .contentTransition(.symbolEffect(.replace))
         }
-        .symbolEffect(.rotate.clockwise, options: .repeat(.continuous), isActive: spinning || model.connectivity.isChecking)
-        .disabled(spinning)
+        .symbolEffect(.rotate.clockwise, options: .repeat(.continuous), isActive: phase == .spinning)
+        .sensoryFeedback(.error, trigger: phase) { _, new in new == .failed }
     }
 }
 
