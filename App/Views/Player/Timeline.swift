@@ -4,7 +4,7 @@ import ServerKit
 import SwiftUI
 
 /// The only part of the chrome that follows the ~10 Hz clock, so the rest doesn't re-render with it.
-/// Until the first frame is up the clock hasn't reached the start position, so the bar holds it and ignores touches.
+/// Until the first frame is up the bar shows where playback will start, and a scrub there moves that start.
 struct Timeline: View {
     @Environment(AppModel.self) private var model
     @ObservedObject var engine: AetherEngine
@@ -17,8 +17,8 @@ struct Timeline: View {
 
     var body: some View {
         let ready = engine.hasFirstFrameReadyForDisplay
-        let duration = max(engine.duration, model.player.plan?.item.runtime ?? 0, 1)
-        let position = drag?.target ?? seeking ?? (ready ? clock.currentTime : model.player.plan?.startPosition ?? 0)
+        let duration = max(engine.duration, model.player.item?.runtime ?? 0, 1)
+        let position = drag?.target ?? seeking ?? model.player.position
         let buffered = ready ? max(clock.bufferedPosition, position) : 0
         VStack(spacing: 6) {
             Track(played: position / duration, buffered: buffered / duration, thick: drag != nil)
@@ -26,7 +26,7 @@ struct Timeline: View {
                 .contentShape(.rect)
                 #if os(iOS)
                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = max($0, 1) }
-                .gesture(scrubbing(from: position, duration: duration), isEnabled: ready)
+                .gesture(scrubbing(from: position, duration: duration))
                 #endif
             HStack {
                 Text(formatClock(position, padsHours: false))
@@ -53,7 +53,7 @@ struct Timeline: View {
                 guard let drag, drag.target != drag.start else { return }
                 seeking = drag.target
                 Task {
-                    await engine.seek(to: drag.target)
+                    await model.player.seek(to: drag.target)
                     if seeking == drag.target { seeking = nil }
                 }
             }

@@ -1,3 +1,4 @@
+import AetherEngine
 import ServerKit
 import SwiftUI
 
@@ -62,6 +63,12 @@ struct Loader<Value: Sendable, Content: View>: View {
         }
     }
 
+    /// The resume point a detail page loaded, for tracing stale resume points.
+    private static func resumeNote(_ value: Value) -> String {
+        guard let detail = value as? ItemDetail else { return "" }
+        return ", \(detail.item.name) resume \(Int(detail.item.userData?.resumePosition ?? 0))s played \(detail.item.userData?.played == true)"
+    }
+
     private var hasValue: Bool {
         if case .success = result { true } else { false }
     }
@@ -72,6 +79,7 @@ struct Loader<Value: Sendable, Content: View>: View {
         do {
             let usage = ResponseCache.Usage()
             let value = try await ResponseCache.$usage.withValue(usage) { try await load(client) }
+            EngineLog.emit("[imbue] loader rev \(revision) \(Value.self) \(Task.isCancelled ? "dropped (cancelled)" : "shown")\(Self.resumeNote(value))", category: .engine)
             guard !Task.isCancelled else { return }
             if usage.servedFromCache { model.connectivity.report(URLError(.notConnectedToInternet)) } else { model.connectivity.succeeded() }
             result = .success(value)

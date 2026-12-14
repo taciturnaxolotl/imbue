@@ -96,6 +96,9 @@ public final class Player {
         // `$state` publishes in willSet, so the new state is passed along rather than re-read, and anything
         // that drives the engine waits until the assignment is done. An end only counts once a load has landed;
         // during one, a failure arrives as the load's error, and a replaced load's end is stale.
+        engine.$hasFirstFrameReadyForDisplay.removeDuplicates().filter { $0 }.sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.pendingSeek = nil }
+        }.store(in: &subscriptions)
         engine.$state.removeDuplicates().sink { [weak self] state in
             switch state {
             case .playing, .paused: self?.reportProgress(isPaused: state == .paused)
@@ -155,6 +158,7 @@ public final class Player {
         error = nil
         playhead = 0
         autoSkipped = []
+        pendingSeek = nil
         let context = Context(client: client, settings: settings)
         phase = .negotiating(item, context)
         run { try await self.start(plan(), context) }
@@ -181,9 +185,26 @@ public final class Player {
         }
     }
 
+    /// A seek asked for before the first frame, which the timeline shows until playback gets there.
+    public private(set) var pendingSeek: TimeInterval?
+
+    /// Where playback stands; before the first frame, where it is about to start.
+    public var position: TimeInterval {
+        if engine.hasFirstFrameReadyForDisplay { return engine.clock.currentTime }
+        return pendingSeek ?? plan?.startPosition ?? item?.userData?.resumePosition ?? 0
+    }
+
+    /// Seeks, at any point: the engine keeps a seek made while it loads, and one made before the server
+    /// answered is applied once the load lands.
+    public func seek(to target: TimeInterval) async {
+        guard !engine.hasFirstFrameReadyForDisplay else { return await engine.seek(to: target) }
+        pendingSeek = target
+        if case .playing = phase { await engine.seek(to: target) }
+    }
+
     public func skip(by seconds: Double) {
-        let target = max(0, engine.clock.currentTime + seconds)
-        Task { await engine.seek(to: target) }
+        let target = max(0, position + seconds)
+        Task { await seek(to: target) }
     }
 
     /// Seeks to the end of the segment under the playhead; credits that run to the end end playback.
@@ -260,6 +281,8 @@ public final class Player {
             audioSourceStreamIndex: plan.audioStream.flatMap(plan.engineTrackID).map(Int32.init)
         )
         try Task.checkCancellation()
+        // A seek made while the server was still answering had no load to keep it.
+        if let target = pendingSeek, !engine.hasFirstFrameReadyForDisplay { await engine.seek(to: target) }
         #if os(tvOS)
         // AVKit draws the subtitle on tvOS's native player; on remoteBypass AVPlayer already owns the selection.
         if engine.videoRoute != .remoteBypass { engine.setNativeSubtitleRendering(true) }
@@ -338,7 +361,11 @@ public final class Player {
         options.nativeAudioTrackMenu = true
         options.serveIFramePlaylist = true
         options.skipsContainerAttachments = true
-        options.forwardBufferSegments = 30
+        // Direct play cut into 1 s segments starts and seeks sooner; 120 of them keep the old two minutes of lead.
+        options.vodSegmentDuration = 1
+        options.forwardBufferSegments = 120
+        options.vodStartsPromptly = true
+        options.boundsResumedHeadFetch = true
         options.externalSubtitles = plan.sidecarSubtitles.map {
             ExternalSubtitleTrack(url: $0.url, name: $0.name, language: $0.language, httpHeaders: plan.headers)
         }

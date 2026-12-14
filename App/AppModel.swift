@@ -31,6 +31,7 @@ final class AppModel {
             fatalError("AetherEngine failed to start: \(error)")
         }
         player.onSessionEnded = { [weak self] ended in
+            EngineLog.emit("[imbue] session ended: \(ended.item.name) at \(Int(ended.position))s, reported \(ended.reported)", category: .engine)
             self?.libraryRevision += 1
             self?.downloads.sessionEnded(ended.item.id, at: ended.position, reported: ended.reported)
         }
