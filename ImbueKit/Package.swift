@@ -15,7 +15,7 @@ let package = Package(
         .library(name: "DownloadKit", targets: ["DownloadKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/superuser404notfound/AetherEngine", .upToNextMinor(from: "7.80.0")),
+        .package(url: "https://github.com/superuser404notfound/AetherEngine", .upToNextMinor(from: "7.83.0")),
     ],
     targets: [
         .target(name: "ServerKit"),
