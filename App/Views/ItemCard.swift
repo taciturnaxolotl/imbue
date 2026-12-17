@@ -22,6 +22,11 @@ struct ItemImage: View {
     let kinds: [ImageKind]
     /// The width it is drawn at, in points; the request asks for that many pixels on this screen.
     let width: CGFloat
+    /// Bumped to ask the server again after a failure, since AsyncImage never retries on its own.
+    @State private var attempt = 0
+    @State private var retries = 0
+    @State private var failed = false
+    private static let retryDelays: [Duration] = [.seconds(3), .seconds(10), .seconds(30), .seconds(60)]
 
     var body: some View {
         // The server's image, which the URL cache keeps offline too; the download's saved art if that fails.
@@ -30,12 +35,39 @@ struct ItemImage: View {
         image(server ?? saved) { failed in
             if failed, server != nil, let saved { image(saved) { _ in placeholder(failed: true) } } else { placeholder(failed: failed) }
         }
+        .id(attempt)
+        // A new library revision (reconnecting, or after playback) gives art that ran out of retries another go.
+        .onChange(of: model.libraryRevision) {
+            guard failed else { return }
+            retries = 0
+            reload()
+        }
     }
 
     private func image(_ url: URL?, @ViewBuilder fallback: @escaping (Bool) -> some View) -> some View {
         AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
-            if let image = phase.image { image.resizable().scaledToFill() } else { fallback(url == nil || phase.error != nil) }
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else if phase.error != nil, url != nil {
+                fallback(true).task { await retry() }
+            } else {
+                fallback(url == nil)
+            }
         }
+    }
+
+    /// Waits a little longer each time, then reloads; gives up after the last delay until the next refresh.
+    private func retry() async {
+        failed = true
+        guard !model.isOffline, Self.retryDelays.indices.contains(retries) else { return }
+        do { try await Task.sleep(for: Self.retryDelays[retries]) } catch { return }
+        retries += 1
+        reload()
+    }
+
+    private func reload() {
+        failed = false
+        attempt += 1
     }
 
     private func placeholder(failed: Bool) -> some View {
