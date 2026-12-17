@@ -12,6 +12,9 @@ struct LoginView: View {
     @State private var busy = false
     @State private var found: [DiscoveredServer] = []
     @State private var scanning = false
+    #if os(tvOS)
+    @State private var phone = PhoneSignIn()
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -50,7 +53,18 @@ struct LoginView: View {
                     }
                     .disabled(!canSubmit)
                 }
-                if let server { QuickConnectPanel(server: server) } else { suggestions }
+                if let status = phone.status { Text(status).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                if let server {
+                    QuickConnectPanel(server: server) { code in Task { await phone.offer(code: code) } }
+                } else {
+                    PhoneSignInButton { endpoint in
+                        Task {
+                            guard let found = await phone.pair(with: endpoint) else { return }
+                            withAnimation { server = found; error = nil }
+                        }
+                    }
+                    suggestions
+                }
             }
             .frame(width: Metrics.formWidth)
             .padding(.vertical, 60)
@@ -147,6 +161,9 @@ struct LoginView: View {
     }
 
     private func changeServer() {
+        #if os(tvOS)
+        phone.cancel()
+        #endif
         withAnimation { server = nil; error = nil }
     }
 

@@ -46,11 +46,38 @@ private struct AppRoot: View {
         } message: {
             Text(model.player.error ?? "")
         }
+        #if os(iOS)
+        .alert("Sign in a TV?", isPresented: signInAsked, presenting: model.pendingSignIn) { request in
+            Button("Sign In") { answer(request, true) }
+            Button("Cancel", role: .cancel) { answer(request, false) }
+        } message: { request in
+            if let session = model.client?.session {
+                Text("\(request.deviceName) wants to sign in to \(session.serverName) as \(session.user.name). Its code is \(QuickConnectPanel.spaced(request.code)).")
+            }
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && model.isOffline { Task { await model.connectivity.check() } }
         }
     }
 }
+
+#if os(iOS)
+private extension AppRoot {
+    /// Dismissing the alert any other way declines, so the TV isn't left waiting.
+    var signInAsked: Binding<Bool> {
+        Binding { model.pendingSignIn != nil } set: { shown in
+            if !shown, let request = model.pendingSignIn { answer(request, false) }
+        }
+    }
+
+    func answer(_ request: SignInRequest, _ approved: Bool) {
+        guard model.pendingSignIn?.id == request.id else { return }
+        model.pendingSignIn = nil
+        request.decide(approved)
+    }
+}
+#endif
 
 struct RootTabs: View {
     var body: some View {

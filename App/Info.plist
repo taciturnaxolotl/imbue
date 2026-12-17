@@ -27,6 +27,30 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSApplicationServices</key>
+	<dict>
+		<key>Advertises</key>
+		<array>
+			<dict>
+				<key>NSApplicationServiceIdentifier</key>
+				<string>imbue-signin</string>
+			</dict>
+		</array>
+		<key>Browses</key>
+		<array>
+			<dict>
+				<key>NSApplicationServiceIdentifier</key>
+				<string>imbue-signin</string>
+				<key>NSApplicationServicePlatformSupport</key>
+				<array>
+					<string>iOS</string>
+					<string>iPadOS</string>
+				</array>
+				<key>NSApplicationServiceUsageDescription</key>
+				<string>Sign in to imbue on this Apple TV using your iPhone or iPad.</string>
+			</dict>
+		</array>
+	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>imbue connects to media servers on your local network.</string>
 	<key>UIBackgroundModes</key>

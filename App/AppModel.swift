@@ -23,6 +23,11 @@ final class AppModel {
     var homeLayout = HomeLayout.load() {
         didSet { homeLayout.save() }
     }
+    #if os(iOS)
+    /// A TV asking, over the pairing link, to be signed in with this account.
+    var pendingSignIn: SignInRequest?
+    @ObservationIgnored private var pairing: PairingListener?
+    #endif
 
     init() {
         do {
@@ -43,6 +48,10 @@ final class AppModel {
             self?.downloads.refresh()
         }
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
+        #if os(iOS)
+        pairing = PairingListener(model: self)
+        pairing?.start()
+        #endif
     }
 
     func signIn(to server: DiscoveredServer, username: String, password: String) async throws {

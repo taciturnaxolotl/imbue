@@ -53,6 +53,14 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSLocalNetworkUsageDescription: imbue connects to media servers on your local network.
+        # Signing an Apple TV in from the iPhone: the TV browses for the phone, the phone advertises.
+        NSApplicationServices:
+          Browses:
+            - NSApplicationServiceIdentifier: imbue-signin
+              NSApplicationServiceUsageDescription: Sign in to imbue on this Apple TV using your iPhone or iPad.
+              NSApplicationServicePlatformSupport: [iOS, iPadOS]
+          Advertises:
+            - NSApplicationServiceIdentifier: imbue-signin
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true

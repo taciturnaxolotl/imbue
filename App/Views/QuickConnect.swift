@@ -6,6 +6,8 @@ import SwiftUI
 struct QuickConnectPanel: View {
     @Environment(AppModel.self) private var model
     let server: DiscoveredServer
+    /// Each new code, for a paired phone to approve.
+    var onCode: (String) -> Void = { _ in }
     @State private var code: String?
     @State private var trouble: String?
 
@@ -33,6 +35,7 @@ struct QuickConnectPanel: View {
                 let pending = try await JellyfinClient.startQuickConnect(on: server, device: AppModel.device)
                 code = pending.code
                 trouble = nil
+                onCode(pending.code)
                 model.signIn(try await JellyfinClient.awaitApproval(of: pending))
                 return
             } catch JellyfinError.quickConnectExpired {
