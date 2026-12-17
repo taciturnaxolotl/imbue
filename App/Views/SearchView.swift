@@ -21,7 +21,7 @@ struct SearchView: View {
         .searchable(text: $query, prompt: "Titles, plots, genres, years")
         #endif
         .offlineBanner()
-        .navigationTitle("Search")
+        .tabTitle("Search")
         .imbueScreen()
         .itemDestinations()
     }

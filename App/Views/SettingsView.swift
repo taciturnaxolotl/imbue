@@ -66,7 +66,7 @@ struct SettingsView: View {
                 NavigationLink("Acknowledgements") { Acknowledgements() }
             }
         }
-        .navigationTitle("Settings")
+        .tabTitle("Settings")
         .imbueScreen()
         .itemDestinations()
     }

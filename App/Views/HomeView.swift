@@ -38,7 +38,7 @@ struct HomeView: View {
         #if os(tvOS)
         .offlineBanner()
         #endif
-        .navigationTitle("Home")
+        .tabTitle("Home")
         .imbueScreen()
         .itemDestinations()
     }

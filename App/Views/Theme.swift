@@ -28,6 +28,15 @@ extension View {
         #endif
     }
 
+    /// A tab's root title; tvOS pins it behind the scrolling content, and its tab bar already names the screen.
+    func tabTitle(_ title: String) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        navigationTitle(title)
+        #endif
+    }
+
     func cardButtonStyle() -> some View {
         #if os(tvOS)
         buttonStyle(.borderless)

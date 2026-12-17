@@ -21,6 +21,16 @@ struct DownloadsView: View {
         }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                #if os(tvOS)
+                // tvOS pins a navigation title behind the scrolling content and truncates toolbar items beside
+                // it, so the title and menu scroll with the page instead.
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Downloads").font(.title2.bold())
+                    Spacer()
+                    manageMenu(canSelect: false, canRemoveWatched: !watched.isEmpty)
+                }
+                .padding(.horizontal, Metrics.screenPadding)
+                #endif
                 StorageBar().padding(.horizontal, Metrics.screenPadding)
                 ActiveDownloads(downloads: downloads.downloads.filter { $0.state != .completed })
                 DownloadedList(titles: sort.sorted(movies + shows), selection: $selection)
@@ -32,7 +42,9 @@ struct DownloadsView: View {
                 NothingHere(hint: "Download a movie or episode from its page to watch it without a connection.")
             }
         }
+        #if os(iOS)
         .toolbar { toolbar(titles: movies + shows, canRemoveWatched: !watched.isEmpty) }
+        #endif
         .confirmationDialog("Remove \(watched.count == 1 ? "1 watched download" : "\(watched.count) watched downloads")?",
                             isPresented: $confirmingRemoveWatched, titleVisibility: .visible) {
             Button("Remove and Free \(formatBytes(watched.reduce(0) { $0 + $1.bytesOnDisk }))", role: .destructive) {
@@ -40,12 +52,14 @@ struct DownloadsView: View {
             }
         }
         .offlineBanner()
+        #if os(iOS)
         .navigationTitle("Downloads")
+        #endif
         .imbueScreen()
     }
 
+    #if os(iOS)
     @ToolbarContentBuilder private func toolbar(titles: [DownloadedTitle], canRemoveWatched: Bool) -> some ToolbarContent {
-        #if os(iOS)
         if let selected = selection {
             ToolbarItem(placement: .cancellationAction) { Button("Done") { selection = nil } }
             ToolbarItem(placement: .bottomBar) {
@@ -59,10 +73,8 @@ struct DownloadsView: View {
         } else {
             ToolbarItem(placement: .topBarTrailing) { manageMenu(canSelect: !titles.isEmpty, canRemoveWatched: canRemoveWatched) }
         }
-        #else
-        ToolbarItem { manageMenu(canSelect: false, canRemoveWatched: canRemoveWatched) }
-        #endif
     }
+    #endif
 
     private func manageMenu(canSelect: Bool, canRemoveWatched: Bool) -> some View {
         Menu {
