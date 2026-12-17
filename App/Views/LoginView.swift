@@ -181,7 +181,10 @@ struct LoginView: View {
     }
 
     private var suggestions: some View {
-        ServerSuggestions(found: found, recent: model.recentServers, scanning: scanning) { picked in
+        // Servers this device is already signed in to aren't offered again, as when adding a second one.
+        ServerSuggestions(found: found.filter { !model.isSignedIn(serverID: $0.id, address: $0.address) },
+                          recent: model.recentServers.filter { !model.isSignedIn(serverID: nil, address: URL(string: $0)) },
+                          scanning: scanning) { picked in
             address = picked
             error = nil
             Task { await connect() }

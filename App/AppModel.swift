@@ -86,8 +86,23 @@ final class AppModel {
 
     /// Another device signed in or out somewhere, or this one did.
     func cloudAccountsChanged() {
-        let here = Set(sessions.map(\.accountID))
-        suggestedAccounts = (cloud?.accounts ?? []).filter { !here.contains($0.id) }
+        // Any account on a server this device already uses is left out, whoever it signs in as.
+        suggestedAccounts = (cloud?.accounts ?? []).filter { !isSignedIn(serverID: $0.serverID, address: $0.server) }
+    }
+
+    /// Whether this device has an account on the server: by its id when both sides know it, else its address.
+    func isSignedIn(serverID: String?, address: URL?) -> Bool {
+        sessions.contains { session in
+            if let serverID, let known = session.serverID { return serverID == known }
+            guard let address else { return false }
+            return Self.sameServer(session.server, address)
+        }
+    }
+
+    /// Host and port, ignoring case, scheme and any trailing path.
+    private static func sameServer(_ a: URL, _ b: URL) -> Bool {
+        func port(_ url: URL) -> Int { url.port ?? (url.scheme == "https" ? 443 : 80) }
+        return a.host()?.lowercased() == b.host()?.lowercased() && port(a) == port(b)
     }
 
     /// Stops suggesting an account on every device.
