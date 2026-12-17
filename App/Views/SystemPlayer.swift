@@ -189,13 +189,30 @@ struct SystemPlayer: UIViewControllerRepresentable {
 }
 
 /// A spinner over the picture until the first frame is up, since a load can take a while on a slow link.
+/// It covers the wait before AVKit has a player, and steps aside while AVKit shows its own.
 private struct LoadingCover: View {
     @ObservedObject var engine: AetherEngine
+    @State private var systemSpinner = false
 
     var body: some View {
-        if !engine.hasFirstFrameReadyForDisplay {
-            ProgressView().controlSize(.large).tint(.white)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if !engine.hasFirstFrameReadyForDisplay && !systemSpinner {
+                ProgressView().controlSize(.large).tint(.white)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onReceive(waiting) { systemSpinner = $0 }
+    }
+
+    private var waiting: AnyPublisher<Bool, Never> {
+        engine.$currentAVPlayer
+            .map { player in
+                player?.publisher(for: \.timeControlStatus).map { $0 == .waitingToPlayAtSpecifiedRate }.eraseToAnyPublisher()
+                    ?? Just(false).eraseToAnyPublisher()
+            }
+            .switchToLatest()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .eraseToAnyPublisher()
     }
 }
