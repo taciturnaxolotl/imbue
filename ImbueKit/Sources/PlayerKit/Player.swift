@@ -271,7 +271,8 @@ public final class Player {
         // A renegotiation keeps the item, and with it the Now Playing identity already staged.
         if !sameItem { stageNowPlaying(plan.item, client: context.client) }
 
-        EngineLog.emit("[imbue] loading \(plan.delivery) at \(plan.startPosition ?? 0)s", category: .engine)
+        let segments = plan.segments.map { "\($0.type.rawValue) \(Int($0.start))-\(Int($0.end))s" }
+        EngineLog.emit("[imbue] loading \(plan.delivery) at \(plan.startPosition ?? 0)s, segments \(segments)", category: .engine)
         // Holds the old picture across a renegotiation instead of flashing black.
         if sameItem { engine.prepareForItemReplacement() }
         try await engine.load(
