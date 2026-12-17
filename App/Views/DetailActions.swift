@@ -124,20 +124,23 @@ struct ExpandableText: View {
     @State private var shownHeight: CGFloat = 0
 
     var body: some View {
-        Text(text)
-            .font(.subheadline)
-            .foregroundStyle(.white.opacity(0.85))
-            .lineLimit(expanded ? nil : lineLimit)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { shownHeight = $0 }
-            .background {
-                Text(text).font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .hidden()
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { fullHeight = $0 }
+        #if os(tvOS)
+        // The whole overview takes focus, so the platter has room and the label flips dark with it.
+        Button { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } } label: {
+            VStack(alignment: .trailing, spacing: 6) {
+                clamped.foregroundStyle(.secondary)
+                if truncated || expanded { Text(expanded ? "LESS" : "MORE").font(.caption.bold()) }
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+        }
+        .buttonStyle(.plain)
+        .disabled(!truncated && !expanded)
+        #else
+        clamped
+            .foregroundStyle(.white.opacity(0.85))
             .overlay(alignment: .bottomTrailing) {
-                if !expanded && fullHeight > shownHeight + 1 {
+                if truncated && !expanded {
                     Button { withAnimation(.easeInOut(duration: 0.2)) { expanded = true } } label: {
                         Text("MORE")
                             .font(.subheadline.bold())
@@ -150,6 +153,23 @@ struct ExpandableText: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        #endif
+    }
+
+    private var truncated: Bool { fullHeight > shownHeight + 1 }
+
+    private var clamped: some View {
+        Text(text)
+            .font(.subheadline)
+            .lineLimit(expanded ? nil : lineLimit)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { shownHeight = $0 }
+            .background {
+                Text(text).font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .hidden()
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { fullHeight = $0 }
             }
     }
 }
