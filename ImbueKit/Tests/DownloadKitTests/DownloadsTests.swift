@@ -61,6 +61,23 @@ import Testing
         #expect(downloads["segmented"]?.plan != nil)
     }
 
+    @Test func downloadsFromBeforeServersWereRecordedJoinTheOnlyAccount() throws {
+        defer { try? FileManager.default.removeItem(at: storage.root) }
+        var known = try completed("known")
+        known.item.serverID = "other"
+        storage.save(DownloadIndex(downloads: [try completed("legacy"), known]))
+        let downloads = store()
+        let session = try JSONDecoder().decode(Session.self, from: Data(#"""
+            { "server": "http://prattle:8096", "serverName": "prattle", "user": { "id": "u", "name": "u" }, "accessToken": "t",
+              "device": { "client": "imbue", "device": "d", "deviceID": "d", "version": "1" }, "serverID": "srv" }
+            """#.utf8))
+        let client = JellyfinClient(session: session)
+        downloads.connect([client], active: client)
+        #expect(downloads["legacy"]?.item.serverID == "srv")
+        #expect(downloads["known"]?.item.serverID == "other")
+        #expect(storage.load().downloads.first { $0.id == "legacy" }?.item.serverID == "srv")
+    }
+
     @Test func reportsBytesAndTimeLeft() throws {
         var download = try completed("a")
         download.state = .downloading(progress: 0)

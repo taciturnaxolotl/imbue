@@ -12,7 +12,11 @@ import UIKit
 @Observable
 final class AppModel {
     /// Every account signed in on this device, each its own server and user with its own token.
-    private(set) var sessions: [Session] = []
+    private(set) var sessions: [Session] = [] {
+        didSet { clients = Self.clients(for: sessions, reusing: clients) }
+    }
+    /// A client per account, built once per session so their URL caches and state carry over.
+    @ObservationIgnored private var clients: [JellyfinClient] = []
     /// The account browse screens and Settings are showing.
     private(set) var client: JellyfinClient? {
         didSet { connectivity.server = client?.session.server }
@@ -46,11 +50,12 @@ final class AppModel {
             self?.downloads.sessionEnded(ended.item.id, at: ended.position, reported: ended.reported)
         }
         sessions = Keychain.sessions
+        clients = Self.clients(for: sessions, reusing: [])
         let active = UserDefaults.standard.string(forKey: Self.activeKey)
-        client = (sessions.first { $0.accountID == active } ?? sessions.first).map { JellyfinClient(session: $0, urlSession: Self.urlSession) }
+        client = (sessions.first { $0.accountID == active } ?? sessions.first).flatMap { session in clients.first { $0.session == session } }
         // didSet doesn't run for assignments in init.
         connectivity.server = client?.session.server
-        downloads.connect(client)
+        downloads.connect(clients, active: client)
         connectivity.probe = { [weak self] in try await self?.client?.ping() }
         connectivity.onReconnect = { [weak self] in
             self?.libraryRevision += 1
@@ -101,9 +106,18 @@ final class AppModel {
     }
 
     private func activate(_ session: Session?) {
-        client = session.map { JellyfinClient(session: $0, urlSession: Self.urlSession) }
-        downloads.connect(client)
+        client = session.flatMap { session in clients.first { $0.session == session } }
+        downloads.connect(clients, active: client)
         UserDefaults.standard.set(session?.accountID, forKey: Self.activeKey)
+    }
+
+    /// The client for the server `item` came from, or the account shown for items that don't say.
+    func client(for item: Item) -> JellyfinClient? {
+        item.serverID.flatMap { id in clients.first { $0.session.serverID == id } } ?? client
+    }
+
+    private static func clients(for sessions: [Session], reusing old: [JellyfinClient]) -> [JellyfinClient] {
+        sessions.map { session in old.first { $0.session == session } ?? JellyfinClient(session: session, urlSession: urlSession) }
     }
 
     private static let activeKey = "activeAccount"
@@ -128,9 +142,9 @@ final class AppModel {
     }
 
     /// Sets a played or favorite flag on the server, then refreshes browse screens.
-    func set(_ flag: UserFlag, _ on: Bool, for id: Item.ID) async throws {
-        guard let client else { return }
-        try await client.set(flag, on, item: id)
+    func set(_ flag: UserFlag, _ on: Bool, for item: Item) async throws {
+        guard let client = client(for: item) else { return }
+        try await client.set(flag, on, item: item.id)
         libraryRevision += 1
     }
 
@@ -159,7 +173,7 @@ final class AppModel {
     /// Starts an item, replacing whatever plays: its download if there is one, else from the server.
     /// `from` overrides the item's resume point; pass 0 to start over.
     func play(_ item: Item, from start: TimeInterval? = nil, source: String? = nil) {
-        guard let client else { return }
+        guard let client = client(for: item) else { return }
         playSource = source
         if let plan = downloads.localPlayback(for: item, from: start) {
             player.play(plan, client: client, settings: settings)

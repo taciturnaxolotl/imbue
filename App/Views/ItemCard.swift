@@ -31,7 +31,7 @@ struct ItemImage: View {
     var body: some View {
         // The server's image, which the URL cache keeps offline too; the download's saved art if that fails.
         let saved = model.downloads.localArtwork(for: item, kinds: kinds)
-        let server = client.imageURL(item, preferring: kinds, maxWidth: Int(width * scale))
+        let server = (model.client(for: item) ?? client).imageURL(item, preferring: kinds, maxWidth: Int(width * scale))
         image(server ?? saved) { failed in
             if failed, server != nil, let saved { image(saved) { _ in placeholder(failed: true) } } else { placeholder(failed: failed) }
         }

@@ -28,7 +28,7 @@ final class FlagToggles {
         case .favorite: on ? "Remove from Favorites" : "Add to Favorites"
         }
         return DetailAction(title: title, symbol: flag == .played ? "eye" : "heart", isOn: on) {
-            self.set(flag, !on, for: item.id, model: model)
+            self.set(flag, !on, for: item, model: model)
         }
     }
 
@@ -37,13 +37,13 @@ final class FlagToggles {
         pending = pending.filter { fresh.userData?[keyPath: $0.key.field] != $0.value }
     }
 
-    private func set(_ flag: UserFlag, _ on: Bool, for id: Item.ID, model: AppModel) {
+    private func set(_ flag: UserFlag, _ on: Bool, for item: Item, model: AppModel) {
         pending[flag] = on
         let previous = requests[flag]
         requests[flag] = Task {
             await previous?.value
             do {
-                try await model.set(flag, on, for: id)
+                try await model.set(flag, on, for: item)
             } catch {
                 if pending[flag] == on { pending[flag] = nil }
             }

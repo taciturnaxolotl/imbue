@@ -41,14 +41,20 @@ struct ShelfView: View {
 
 /// Where tapping an item goes: playable things and shows get a detail page, containers get a grid.
 struct ItemDestination: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.signedInClient) private var shown
     let item: Item
 
     var body: some View {
-        if item.type.hasDetailPage {
-            ItemDetailView(item: item)
-        } else {
-            LibraryView(parent: item)
+        Group {
+            if item.type.hasDetailPage {
+                ItemDetailView(item: item)
+            } else {
+                LibraryView(parent: item)
+            }
         }
+        // Everything under an item talks to the server it came from, which isn't always the account shown.
+        .environment(\.signedInClient, model.client(for: item) ?? shown)
     }
 }
 
