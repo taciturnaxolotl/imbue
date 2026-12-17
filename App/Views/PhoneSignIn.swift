@@ -66,28 +66,20 @@ final class PhoneSignIn {
     }
 }
 
-/// "Sign In with iPhone", shown only where the system can pick a nearby device, presenting Apple's picker.
+/// "Sign In with iPhone", shown only where the system can pick a nearby device. The picker's label is itself the
+/// button that brings up Apple's device picker.
 struct PhoneSignInButton: View {
     @Environment(\.devicePickerSupports) private var supports
-    @State private var picking = false
     let picked: (NWEndpoint) -> Void
 
     var body: some View {
         if supports(.applicationService(name: Pairing.service), parameters: { .applicationService }) {
-            Button { picking = true } label: {
+            DevicePicker(.applicationService(name: Pairing.service), onSelect: picked) {
                 Label("Sign In with iPhone", systemImage: "iphone").frame(maxWidth: .infinity)
-            }
-            .fullScreenCover(isPresented: $picking) {
-                DevicePicker(.applicationService(name: Pairing.service)) { endpoint in
-                    picking = false
-                    picked(endpoint)
-                } label: {
-                    Text("Open imbue on your iPhone, signed in to your server, then choose it here.")
-                } fallback: {
-                    Text("This Apple TV can't look for nearby devices.")
-                } parameters: {
-                    .applicationService
-                }
+            } fallback: {
+                EmptyView()
+            } parameters: {
+                .applicationService
             }
         }
     }
