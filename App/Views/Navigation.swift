@@ -19,13 +19,14 @@ enum Shelf: Hashable {
 }
 
 struct ShelfView: View {
+    @Environment(AppModel.self) private var model
     let shelf: Shelf
 
     var body: some View {
         switch shelf {
-        case .library(let library): LibraryView(parent: library)
-        case .favorites: grid(.poster) { try await $0.favorites(limit: 300) }
-        case .nextUp: grid(.wide) { try await $0.nextUp(limit: 100) }
+        case .library(let library): LibraryView(parent: library).environment(\.signedInClient, model.client(for: library))
+        case .favorites: grid(.poster) { [model] in Home.interleaved(try await model.everyServer(from: $0) { try await $0.favorites(limit: 300) }) }
+        case .nextUp: grid(.wide) { [model] in Home.interleaved(try await model.everyServer(from: $0) { try await $0.nextUp(limit: 100) }) }
         case .downloads: DownloadsView()
         }
     }

@@ -8,7 +8,7 @@ struct HeroCarousel: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: Metrics.heroSpacing) {
-                ForEach(items) { item in
+                ForEach(items, id: \.ref) { item in
                     HeroCard(item: item, banner: alone).containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
                 }
             }

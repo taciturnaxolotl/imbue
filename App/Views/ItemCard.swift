@@ -303,7 +303,7 @@ struct ItemShelf: View {
                 SectionHeader(title: title, destination: destination)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: Metrics.cardSpacing) {
-                        ForEach(items) { ItemCard(item: $0, style: style, width: style.width) }
+                        ForEach(items, id: \.ref) { ItemCard(item: $0, style: style, width: style.width) }
                     }
                     .scrollTargetLayout()
                 }
@@ -325,7 +325,7 @@ struct ItemGrid: View {
         ScrollView {
             PageHeader(title)
             CardGrid(style: style) {
-                ForEach(items) { ItemCard(item: $0, style: style, width: nil) }
+                ForEach(items, id: \.ref) { ItemCard(item: $0, style: style, width: nil) }
             }
         }
     }

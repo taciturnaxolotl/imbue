@@ -62,7 +62,7 @@ final class AppModel {
             self?.downloads.refresh()
         }
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
-        if sessions.contains(where: { $0.serverID == nil }) { Task { await recordServerIDs() } }
+        if sessions.contains(where: { $0.serverID == nil }) { Task { await recordServerIDs() } } else { adoptLegacyLayout() }
         #if os(iOS)
         pairing = PairingListener(model: self)
         pairing?.start()
@@ -79,6 +79,15 @@ final class AppModel {
             Keychain.sessions = sessions
             if wasActive { activate(sessions[index]) }
         }
+        adoptLegacyLayout()
+    }
+
+    /// Home rows saved before servers were recorded belong to the one server there was.
+    private func adoptLegacyLayout() {
+        guard sessions.count == 1, let serverID = sessions[0].serverID else { return }
+        var layout = homeLayout
+        layout.adopt(serverID: serverID)
+        if layout != homeLayout { homeLayout = layout }
     }
 
     func signIn(to server: DiscoveredServer, username: String, password: String) async throws {
@@ -109,6 +118,35 @@ final class AppModel {
         client = session.flatMap { session in clients.first { $0.session == session } }
         downloads.connect(clients, active: client)
         UserDefaults.standard.set(session?.accountID, forKey: Self.activeKey)
+    }
+
+    /// Runs `fetch` against the shown account and every other signed-in server, shown first. Only the shown
+    /// account's answer counts toward going offline or failing; another server being down just leaves its part
+    /// out. One account per server, so two users there don't repeat each other.
+    func everyServer<T: Sendable>(from shown: JellyfinClient, _ fetch: @escaping @Sendable (JellyfinClient) async throws -> T) async throws -> [T] {
+        var seen: Set<String> = [shown.session.serverID ?? shown.session.server.absoluteString]
+        let others = clients.filter { seen.insert($0.session.serverID ?? $0.session.server.absoluteString).inserted }
+        async let mine = fetch(shown)
+        let theirs = await ResponseCache.$usage.withValue(nil) {
+            await withTaskGroup(of: (Int, T?).self) { group in
+                for (index, client) in others.enumerated() { group.addTask { (index, try? await fetch(client)) } }
+                var answers: [(Int, T?)] = []
+                for await answer in group { answers.append(answer) }
+                return answers.sorted { $0.0 < $1.0 }.compactMap(\.1)
+            }
+        }
+        return [try await mine] + theirs
+    }
+
+    func home(from shown: JellyfinClient) async throws -> Home {
+        Home.merged(try await everyServer(from: shown) { try await $0.home() })
+    }
+
+    /// A library's name, with its server's when more than one server is signed in, as "Movies · prattle".
+    func libraryName(_ library: Item) -> String {
+        let servers = Set(sessions.map { $0.serverID ?? $0.server.absoluteString })
+        guard servers.count > 1, let server = sessions.first(where: { $0.serverID == library.serverID })?.serverName else { return library.name }
+        return "\(library.name) · \(server)"
     }
 
     /// The client for the server `item` came from, or the account shown for items that don't say.

@@ -6,10 +6,10 @@ struct HomeView: View {
     @State private var editing = false
 
     var body: some View {
-        Loader(refreshable: true) { try await $0.home() } offline: { $0.home } content: { home in
+        Loader(refreshable: true) { try await model.home(from: $0) } offline: { $0.home } content: { home in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                    ForEach(model.homeLayout.visibleRows(libraries: home.latest.map(\.library.id)), id: \.self) { row in
+                    ForEach(model.homeLayout.visibleRows(libraries: home.latest.map { HomeLayout.key($0.library) }), id: \.self) { row in
                         HomeRow(row: row, home: home)
                     }
                 }
@@ -45,6 +45,7 @@ struct HomeView: View {
 }
 
 private struct HomeRow: View {
+    @Environment(AppModel.self) private var model
     let row: HomeLayout.Row
     let home: Home
 
@@ -58,9 +59,9 @@ private struct HomeRow: View {
             ItemShelf(title: "Next Up", items: home.nextUp, style: .wide, destination: .nextUp)
         case .favorites:
             ItemShelf(title: "Favorites", items: home.favorites, destination: .favorites)
-        case .latest(let id):
-            if let latest = home.latest.first(where: { $0.library.id == id }) {
-                ItemShelf(title: "Latest \(latest.library.name)", items: latest.items, destination: .library(latest.library))
+        case .latest(let key):
+            if let latest = home.latest.first(where: { HomeLayout.key($0.library) == key }) {
+                ItemShelf(title: "Latest \(model.libraryName(latest.library))", items: latest.items, destination: .library(latest.library))
             }
         }
     }

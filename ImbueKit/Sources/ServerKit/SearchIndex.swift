@@ -114,6 +114,11 @@ public struct SearchIndex: Sendable {
 extension JellyfinClient {
     /// Every movie, show and episode, with the fields search reads.
     public func searchIndex() async throws -> SearchIndex {
-        try await SearchIndex(items: all(ItemQuery(types: [.movie, .series, .episode], recursive: true, limit: 500)))
+        try await SearchIndex(items: searchable())
+    }
+
+    /// Everything search looks through on this server.
+    public func searchable() async throws -> [Item] {
+        try await all(ItemQuery(types: [.movie, .series, .episode], recursive: true, limit: 500))
     }
 }

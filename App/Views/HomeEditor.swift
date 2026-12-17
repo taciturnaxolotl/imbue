@@ -9,7 +9,7 @@ struct HomeEditor: View {
 
     var body: some View {
         @Bindable var model = model
-        let ids = libraries.map(\.id)
+        let ids = libraries.map(HomeLayout.key)
         List {
             PageHeader("Home Screen").listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             Section {
@@ -52,7 +52,7 @@ struct HomeEditor: View {
         case .downloads: "Downloads"
         case .nextUp: "Next Up"
         case .favorites: "Favorites"
-        case .latest(let id): "Latest \(libraries.first { $0.id == id }?.name ?? "")"
+        case .latest(let key): "Latest \(libraries.first { HomeLayout.key($0) == key }.map(model.libraryName) ?? "")"
         }
     }
 }

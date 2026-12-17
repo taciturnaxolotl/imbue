@@ -5,10 +5,11 @@ import SwiftUI
 /// typing it offers genres to tap and a few rows to browse, so the tab is never a blank page. Offline it
 /// searches the downloads.
 struct SearchView: View {
+    @Environment(AppModel.self) private var model
     @State private var query = ""
 
     var body: some View {
-        Loader(refreshable: true) { Catalog(index: try await $0.searchIndex()) } offline: { Catalog(index: $0.searchIndex) } content: { catalog in
+        Loader(refreshable: true) { Catalog(index: SearchIndex(items: try await model.everyServer(from: $0) { try await $0.searchable() }.flatMap(\.self))) } offline: { Catalog(index: $0.searchIndex) } content: { catalog in
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 Suggestions(catalog: catalog) { query = $0 }
             } else {

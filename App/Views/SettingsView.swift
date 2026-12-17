@@ -60,7 +60,7 @@ struct SettingsView: View {
             }
             Section {
                 NavigationLink("Home Screen") {
-                    Loader { try await $0.home().latest.map(\.library) } content: { HomeEditor(libraries: $0) }
+                    Loader { try await model.home(from: $0).latest.map(\.library) } content: { HomeEditor(libraries: $0) }
                 }
             }
             Section("About") {

@@ -58,6 +58,23 @@ public struct Home: Sendable, Codable {
     }
 
     public var isEmpty: Bool { resume.isEmpty && nextUp.isEmpty && latest.allSatisfy(\.items.isEmpty) && favorites.isEmpty }
+
+    /// Several servers' homes as one: whatever was watched last leads Continue Watching wherever it lives, Next Up
+    /// and Favorites take turns so no server crowds out the rest, and each library keeps its own row.
+    public static func merged(_ homes: [Home]) -> Home {
+        guard homes.count > 1 else { return homes.first ?? Home(resume: [], nextUp: [], latest: [], favorites: []) }
+        let resume = homes.flatMap(\.resume).enumerated().sorted { a, b in
+            let (x, y) = (a.element.userData?.lastPlayedDate ?? .distantPast, b.element.userData?.lastPlayedDate ?? .distantPast)
+            return x != y ? x > y : a.offset < b.offset
+        }
+        return Home(resume: resume.map(\.element), nextUp: interleaved(homes.map(\.nextUp)), latest: homes.flatMap(\.latest),
+                    favorites: interleaved(homes.map(\.favorites)))
+    }
+
+    /// The first of each list, then the second of each, and so on.
+    public static func interleaved(_ lists: [[Item]]) -> [Item] {
+        (0..<(lists.map(\.count).max() ?? 0)).flatMap { index in lists.compactMap { index < $0.count ? $0[index] : nil } }
+    }
 }
 
 /// What a detail page shows: the full item, and around it what the server knows to go with it.
