@@ -319,9 +319,11 @@ struct ItemShelf: View {
 struct ItemGrid: View {
     let items: [Item]
     var style: CardStyle = .poster
+    var title = ""
 
     var body: some View {
         ScrollView {
+            PageHeader(title)
             CardGrid(style: style) {
                 ForEach(items) { ItemCard(item: $0, style: style, width: nil) }
             }

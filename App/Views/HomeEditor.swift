@@ -11,6 +11,7 @@ struct HomeEditor: View {
         @Bindable var model = model
         let ids = libraries.map(\.id)
         List {
+            PageHeader("Home Screen").listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             Section {
                 ForEach(model.homeLayout.rows(libraries: ids), id: \.self) { row in
                     Toggle(title(row), isOn: Binding {
@@ -41,7 +42,7 @@ struct HomeEditor: View {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
         #endif
-        .navigationTitle("Home Screen")
+        .pageTitle("Home Screen")
         .imbueScreen()
     }
 

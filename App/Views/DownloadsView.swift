@@ -21,16 +21,7 @@ struct DownloadsView: View {
         }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                #if os(tvOS)
-                // tvOS pins a navigation title behind the scrolling content and truncates toolbar items beside
-                // it, so the title and menu scroll with the page instead.
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Downloads").font(.title2.bold())
-                    Spacer()
-                    manageMenu(canSelect: false, canRemoveWatched: !watched.isEmpty)
-                }
-                .padding(.horizontal, Metrics.screenPadding)
-                #endif
+                PageHeader(title: "Downloads") { manageMenu(canSelect: false, canRemoveWatched: !watched.isEmpty) }
                 StorageBar().padding(.horizontal, Metrics.screenPadding)
                 ActiveDownloads(downloads: downloads.downloads.filter { $0.state != .completed })
                 DownloadedList(titles: sort.sorted(movies + shows), selection: $selection)
@@ -52,9 +43,7 @@ struct DownloadsView: View {
             }
         }
         .offlineBanner()
-        #if os(iOS)
-        .navigationTitle("Downloads")
-        #endif
+        .pageTitle("Downloads")
         .imbueScreen()
     }
 

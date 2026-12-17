@@ -37,6 +37,12 @@ extension View {
         #endif
     }
 
+    /// A pushed screen's title: the navigation title on iOS. tvOS pins that behind the scrolling content and
+    /// clips toolbar items beside it, so there the screen puts a `PageHeader` in its content instead.
+    func pageTitle(_ title: String) -> some View {
+        tabTitle(title)
+    }
+
     func cardButtonStyle() -> some View {
         #if os(tvOS)
         buttonStyle(.borderless)
@@ -53,4 +59,27 @@ extension View {
         self
         #endif
     }
+}
+
+/// A pushed screen's title and controls at the top of its content, scrolling with it. tvOS only; see `pageTitle`.
+struct PageHeader<Controls: View>: View {
+    let title: String
+    @ViewBuilder var controls: Controls
+
+    var body: some View {
+        #if os(tvOS)
+        if !title.isEmpty {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.title2.bold()).lineLimit(1)
+                Spacer()
+                controls
+            }
+            .padding(.horizontal, Metrics.screenPadding)
+        }
+        #endif
+    }
+}
+
+extension PageHeader where Controls == EmptyView {
+    init(_ title: String) { self.init(title: title) { EmptyView() } }
 }

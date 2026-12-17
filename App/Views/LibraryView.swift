@@ -8,30 +8,37 @@ struct LibraryView: View {
 
     var body: some View {
         // A new sort starts a fresh grid.
-        LibraryGrid(parent: parent, sort: sort)
+        LibraryGrid(parent: parent, sort: sort) {
+            PageHeader(title: parent.name) { sortMenu }
+        }
             .id(sort)
-            .navigationTitle(parent.name)
-            .toolbar {
-                Menu {
-                    Picker("Sort", selection: $sort) {
-                        Text("Name").tag(ItemQuery.Sort.name)
-                        Text("Date Added").tag(ItemQuery.Sort.dateAdded)
-                        Text("Release Date").tag(ItemQuery.Sort.premiereDate)
-                        Text("Rating").tag(ItemQuery.Sort.rating)
-                    }
-                } label: {
-                    Label("Sort", systemImage: "arrow.up.arrow.down")
-                }
-            }
+            .pageTitle(parent.name)
+            #if os(iOS)
+            .toolbar { sortMenu }
+            #endif
             .imbueScreen()
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort", selection: $sort) {
+                Text("Name").tag(ItemQuery.Sort.name)
+                Text("Date Added").tag(ItemQuery.Sort.dateAdded)
+                Text("Release Date").tag(ItemQuery.Sort.premiereDate)
+                Text("Rating").tag(ItemQuery.Sort.rating)
+            }
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+        }
     }
 }
 
-private struct LibraryGrid: View {
+private struct LibraryGrid<Header: View>: View {
     @Environment(AppModel.self) private var model
     @Environment(\.client) private var client
     let parent: Item
     let sort: ItemQuery.Sort
+    @ViewBuilder let header: Header
     @State private var items: [Item] = []
     @State private var total: Int?
     @State private var error: (any Error)?
@@ -53,6 +60,7 @@ private struct LibraryGrid: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
+                header
                 CardGrid {
                     ForEach(items) { ItemCard(item: $0, width: nil) }
                 }

@@ -85,6 +85,7 @@ private struct Acknowledgements: View {
 
     var body: some View {
         List {
+            PageHeader("Acknowledgements").listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             Section {
                 ForEach(notices, id: \.0) { name, license, url in
                     Link(destination: URL(string: url)!) {
@@ -98,7 +99,7 @@ private struct Acknowledgements: View {
                 Text("imbue is MIT licensed. Dolby, Dolby Vision and Dolby Atmos are trademarks of Dolby Laboratories; DTS and DTS:X are trademarks of DTS, Inc. imbue is not certified by or affiliated with either.")
             }
         }
-        .navigationTitle("Acknowledgements")
+        .pageTitle("Acknowledgements")
         .imbueScreen()
     }
 }
