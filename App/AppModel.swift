@@ -11,7 +11,9 @@ import UIKit
 @MainActor
 @Observable
 final class AppModel {
-    private(set) var client: JellyfinClient?
+    private(set) var client: JellyfinClient? {
+        didSet { connectivity.server = client?.session.server }
+    }
     /// Bumped when watch state changes (a played or favorite flag, a playback session) so browse screens refetch.
     var libraryRevision = 0
     let player: Player
@@ -41,6 +43,8 @@ final class AppModel {
             self?.downloads.sessionEnded(ended.item.id, at: ended.position, reported: ended.reported)
         }
         client = Keychain.session.map { JellyfinClient(session: $0, urlSession: Self.urlSession) }
+        // didSet doesn't run for assignments in init.
+        connectivity.server = client?.session.server
         downloads.connect(client)
         connectivity.probe = { [weak self] in try await self?.client?.ping() }
         connectivity.onReconnect = { [weak self] in
@@ -92,7 +96,7 @@ final class AppModel {
         Keychain.session = nil
         client = nil
         downloads.connect(nil)
-        ResponseCache.clear()
+        if let server = old?.session.server { ResponseCache.clear(server: server) }
     }
 
     /// Sets a played or favorite flag on the server, then refreshes browse screens.

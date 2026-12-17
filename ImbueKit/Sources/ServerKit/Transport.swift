@@ -114,12 +114,12 @@ struct Transport: Sendable {
             request.httpBody = try JSON.encoder.encode(body)
         }
         let isRead = cached && method == "GET" && body == nil
-        if isRead, ResponseCache.offline, let cached = ResponseCache.cached(for: request.url!) { return cached }
+        if isRead, ResponseCache.isOffline(server), let cached = ResponseCache.cached(for: request.url!, server: server) { return cached }
         let data: Data, response: URLResponse
         do {
             (data, response) = try await urlSession.data(for: request)
         } catch where isRead && ResponseCache.isUnreachable(error) {
-            guard let cached = ResponseCache.cached(for: request.url!) else { throw error }
+            guard let cached = ResponseCache.cached(for: request.url!, server: server) else { throw error }
             return cached
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -127,7 +127,7 @@ struct Transport: Sendable {
         guard (200..<300).contains(status) else {
             throw JellyfinError.http(status: status, body: String(decoding: data, as: UTF8.self))
         }
-        if isRead { ResponseCache.store(data, for: request.url!) }
+        if isRead { ResponseCache.store(data, for: request.url!, server: server) }
         return data
     }
 

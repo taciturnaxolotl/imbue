@@ -14,6 +14,13 @@ final class Connectivity {
     @ObservationIgnored var probe: @MainActor () async throws -> Void = {}
     /// Runs when the server answers again after being out of reach.
     @ObservationIgnored var onReconnect: @MainActor () -> Void = {}
+    /// The server watched, whose cached answers stand in while it's out of reach.
+    @ObservationIgnored var server: URL? {
+        didSet {
+            if let oldValue { ResponseCache.setOffline(false, for: oldValue) }
+            if let server { ResponseCache.setOffline(isOffline, for: server) }
+        }
+    }
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var retries: Task<Void, Never>?
 
@@ -39,7 +46,7 @@ final class Connectivity {
     func succeeded() {
         guard isOffline else { return }
         isOffline = false
-        ResponseCache.offline = false
+        if let server { ResponseCache.setOffline(false, for: server) }
         retries?.cancel()
         retries = nil
         onReconnect()
@@ -75,7 +82,7 @@ final class Connectivity {
 
     private func goOffline() {
         isOffline = true
-        ResponseCache.offline = true
+        if let server { ResponseCache.setOffline(true, for: server) }
         guard retries == nil else { return }
         retries = Task { [weak self] in
             while !Task.isCancelled {
