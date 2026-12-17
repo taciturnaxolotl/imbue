@@ -42,7 +42,8 @@ struct AccountSection: View {
             }
             .sheet(isPresented: $approvingSignIn) { ApproveSignInSheet() }
             #endif
-            Button("Sign Out", role: .destructive) { confirmingSignOut = true }
+            // tvOS turns a destructive row's red pale pink on the white focus platter; the dialog carries the warning there.
+            Button("Sign Out", role: Platform.isTV ? nil : .destructive) { confirmingSignOut = true }
                 .confirmationDialog("Sign out of \(session.serverName)?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
                     Button("Sign Out", role: .destructive) { model.signOut() }
                 } message: {

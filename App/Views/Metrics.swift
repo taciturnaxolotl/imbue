@@ -66,11 +66,13 @@ enum Metrics {
 /// What the platform can do, as opposed to how big things are.
 enum Platform {
     #if os(tvOS)
+    static let isTV = true
     /// No browser to hand a trailer or web link to.
     static let opensLinks = false
     /// A TV is always landscape, so headers use backdrops.
     static let headerPrefersPoster = false
     #else
+    static let isTV = false
     static let opensLinks = true
     /// Phones head movies and shows with the portrait poster.
     static let headerPrefersPoster = true
