@@ -1,3 +1,4 @@
+import AetherEngine
 import ServerKit
 import SwiftUI
 
@@ -89,8 +90,12 @@ private struct DetailContent: View {
         guard !model.isOffline else { return restart.map { [$0] } ?? [] }
         var actions = [flags.action(.played, for: item, model: model), flags.action(.favorite, for: item, model: model)]
         if let restart { actions.append(restart) }
-        if Platform.opensLinks, let trailer = item.remoteTrailers?.lazy.compactMap({ $0.url.flatMap(URL.init(string:)) }).first {
-            actions.append(DetailAction(title: "Watch Trailer", symbol: "film") { openURL(trailer) })
+        if let trailer = item.remoteTrailers?.lazy.compactMap({ $0.url.flatMap(URL.init(string:)).flatMap(Platform.trailerURL) }).first {
+            actions.append(DetailAction(title: "Watch Trailer", symbol: "film") {
+                openURL(trailer) { opened in
+                    if !opened { EngineLog.emit("[imbue] nothing opened trailer \(trailer)", category: .engine) }
+                }
+            })
         }
         return actions
     }

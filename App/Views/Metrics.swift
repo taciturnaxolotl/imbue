@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 /// Every per-platform size the browse UI uses, so tvOS and iOS differ in one place.
 enum Metrics {
@@ -73,4 +73,22 @@ enum Platform {
     /// Phones head movies and shows with the portrait poster.
     static let headerPrefersPoster = true
     #endif
+
+    /// Where a trailer link can go on this device. tvOS has no browser and won't route https links to other
+    /// apps, but the YouTube app takes its own scheme with the full watch URL (shorter forms open its home screen).
+    static func trailerURL(_ url: URL) -> URL? {
+        #if os(tvOS)
+        guard let host = url.host()?.lowercased() else { return nil }
+        let id: String? = if host.hasSuffix("youtu.be") {
+            url.pathComponents.dropFirst().first
+        } else if host.hasSuffix("youtube.com") {
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "v" }?.value
+        } else {
+            nil
+        }
+        return id.flatMap { URL(string: "youtube://www.youtube.com/watch?v=\($0)") }
+        #else
+        url
+        #endif
+    }
 }
