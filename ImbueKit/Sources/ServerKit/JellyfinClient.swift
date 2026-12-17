@@ -96,12 +96,10 @@ public struct JellyfinClient: Sendable {
     public static func login(to server: DiscoveredServer, username: String, password: String, device: DeviceIdentity,
                              urlSession: URLSession = .shared) async throws -> Session {
         struct Credentials: Encodable { let username: String; let pw: String }
-        struct Result: Decodable { let user: User; let accessToken: String }
 
         let transport = Transport(server: server.address, device: device, token: nil, urlSession: urlSession)
-        let result: Result = try await transport.post("Users/AuthenticateByName", body: Credentials(username: username, pw: password))
-        return Session(server: server.address, serverName: server.info.serverName, user: result.user,
-                       accessToken: result.accessToken, device: device)
+        let result: AuthenticationResult = try await transport.post("Users/AuthenticateByName", body: Credentials(username: username, pw: password))
+        return result.session(on: server, device: device)
     }
 
     public func logout() async {

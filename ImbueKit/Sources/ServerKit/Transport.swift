@@ -42,6 +42,10 @@ public enum JellyfinError: Error, Sendable, LocalizedError {
     case http(status: Int, body: String)
     /// The server wouldn't negotiate playback, direct or transcoded.
     case playbackRefused(reason: String)
+    /// The server has Quick Connect turned off.
+    case quickConnectDisabled
+    /// The Quick Connect code ran out (codes last ten minutes) or the server forgot it.
+    case quickConnectExpired
 
     public var errorDescription: String? {
         switch self {
@@ -50,6 +54,8 @@ public enum JellyfinError: Error, Sendable, LocalizedError {
         case .unauthorized: "The server didn't accept these credentials."
         case .http(let status, _): "The server answered with an error (\(status))."
         case .playbackRefused(let reason): "The server won't play this file (\(reason))."
+        case .quickConnectDisabled: "Quick Connect is turned off on this server."
+        case .quickConnectExpired: "That code has expired or doesn't exist on this server."
         }
     }
 }

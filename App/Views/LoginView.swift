@@ -50,7 +50,7 @@ struct LoginView: View {
                     }
                     .disabled(!canSubmit)
                 }
-                if server == nil { suggestions }
+                if let server { QuickConnectPanel(server: server) } else { suggestions }
             }
             .frame(width: Metrics.formWidth)
             .padding(.vertical, 60)
@@ -85,6 +85,11 @@ struct LoginView: View {
                 .disabled(!canSubmit)
             }
             .listRowBackground(canSubmit ? Color.imbueCream : Color.imbueFill)
+
+            if let server {
+                Section { QuickConnectPanel(server: server) }
+                    .listRowBackground(Color.clear)
+            }
         }
         .scrollContentBackground(.hidden)
         .frame(maxWidth: Metrics.formWidth)

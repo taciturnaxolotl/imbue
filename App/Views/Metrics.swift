@@ -33,6 +33,7 @@ enum Metrics {
     static let titleLogo = CGSize(width: 560, height: 200)
     static let episodeThumbWidth: CGFloat = 400
     static let downloadThumbWidth: CGFloat = 240
+    static let quickConnectDigits: CGFloat = 76
     #else
     static let formWidth: CGFloat = 540
     static let screenPadding: CGFloat = 16
@@ -58,6 +59,7 @@ enum Metrics {
     static let titleLogo = CGSize(width: 280, height: 110)
     static let episodeThumbWidth: CGFloat = 150
     static let downloadThumbWidth: CGFloat = 112
+    static let quickConnectDigits: CGFloat = 40
     #endif
 }
 

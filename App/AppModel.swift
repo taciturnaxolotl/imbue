@@ -46,7 +46,11 @@ final class AppModel {
     }
 
     func signIn(to server: DiscoveredServer, username: String, password: String) async throws {
-        let session = try await JellyfinClient.login(to: server, username: username, password: password, device: Self.device)
+        signIn(try await JellyfinClient.login(to: server, username: username, password: password, device: Self.device))
+    }
+
+    /// Takes over a session from either sign-in: password, or a Quick Connect code approved elsewhere.
+    func signIn(_ session: Session) {
         Keychain.session = session
         client = JellyfinClient(session: session, urlSession: Self.urlSession)
         downloads.connect(client)

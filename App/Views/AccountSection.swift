@@ -7,6 +7,7 @@ struct AccountSection: View {
     @Environment(\.client) private var client
     @State private var account: JellyfinClient.Account?
     @State private var confirmingSignOut = false
+    @State private var approvingSignIn = false
 
     var body: some View {
         let session = client.session
@@ -35,6 +36,12 @@ struct AccountSection: View {
                     Label("Open Jellyfin on the web", systemImage: "safari")
                 }
             }
+            #if os(iOS)
+            Button { approvingSignIn = true } label: {
+                Label("Sign In a TV", systemImage: "appletv")
+            }
+            .sheet(isPresented: $approvingSignIn) { ApproveSignInSheet() }
+            #endif
             Button("Sign Out", role: .destructive) { confirmingSignOut = true }
                 .confirmationDialog("Sign out of \(session.serverName)?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
                     Button("Sign Out", role: .destructive) { model.signOut() }
