@@ -2,9 +2,10 @@
 """Render the tvOS app icon and top shelf images from the imbue.icon layers.
 
 tvOS can't read Icon Composer files, so this flattens the same SVGs into a
-layered brand assets collection: background at the back, the play shape in the
-middle, and the washes in front, giving the focus parallax some depth. It uses
-the dark appearance fills, the same ones ImbueMark draws in the app.
+layered brand assets collection: the backdrop at the back, the mark's shadow in
+the middle, and the whole mark in front, so the focus parallax lifts it off the
+background. It uses the dark appearance fills, the same ones ImbueMark draws in
+the app, over the neutral near-black iOS gives the icon in dark mode.
 
 Needs rsvg-convert and Pillow. Run from anywhere; rerun when the icon changes.
 """
@@ -14,15 +15,16 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 SVGS = ROOT / "App/imbue.icon/Assets"
 OUT = ROOT / "App/Assets.xcassets/imbue-tv.brandassets"
 INFO = {"author": "xcode", "version": 1}
 
-BACKGROUND = (0.068, 0.101, 0.23)
-INK = (0.121, 0.182, 0.434)
+# 8-bit sRGB, top and bottom of the dark backdrop, sampled from
+# `ictool imbue.icon --export-image --platform iOS --rendition Dark`.
+BACKDROP = ((33, 33, 33), (17, 17, 17))
 PLAY = ("0-play", (0.149, 0.206, 0.461), 1.0)
 WASHES = [  # bottom to top
     ("1-first-wash", (0.231, 0.311, 0.741), 0.55),
@@ -65,14 +67,21 @@ def layer(layers, size, art):
     return canvas
 
 
-def background(size, gradient=False):
+def shadow(size, art):
+    """The mark's soft drop shadow, like the icon's neutral 25% group shadow, on a layer of its own."""
     w, h = size
-    if not gradient:
-        return Image.new("RGBA", size, srgb(BACKGROUND) + (255,))
-    a, b = srgb(INK), srgb(BACKGROUND)
-    # Ink fading into the background, like the account header.
-    ramp = Image.linear_gradient("L").rotate(90).resize(size)
-    return Image.composite(Image.new("RGBA", size, b + (255,)), Image.new("RGBA", size, a + (255,)), ramp)
+    canvas = Image.new("RGBA", size, (0, 0, 0, 0))
+    a = mask(PLAY[0], art).point(lambda v: round(v * 0.25)).filter(ImageFilter.GaussianBlur(art * 0.025))
+    ink = Image.new("RGBA", (art, art), (0, 0, 0, 255))
+    ink.putalpha(a)
+    canvas.alpha_composite(ink, ((w - art) // 2, (h - art) // 2 + round(art * 0.02)))
+    return canvas
+
+
+def background(size):
+    top, bottom = BACKDROP
+    ramp = Image.linear_gradient("L").resize(size)  # black at the top, white at the bottom
+    return Image.composite(Image.new("RGBA", size, bottom + (255,)), Image.new("RGBA", size, top + (255,)), ramp)
 
 
 def write_json(path, obj):
@@ -94,9 +103,11 @@ def imageset(path, base, scales, render):
 def icon(name, base, scales):
     stack = OUT / f"{name}.imagestack"
     art = lambda size: size[1]  # the 1024 square fits the icon's height
+    # Parallax moves each layer its own amount, so the washes stay on the triangle they're cut to; the
+    # shadow underneath is what gets to drift.
     parts = {
-        "Front": lambda size: layer(WASHES, size, art(size)),
-        "Middle": lambda size: layer([PLAY], size, art(size)),
+        "Front": lambda size: layer([PLAY, *WASHES], size, art(size)),
+        "Middle": lambda size: shadow(size, art(size)),
         "Back": background,
     }
     for part, render in parts.items():
@@ -108,7 +119,7 @@ def icon(name, base, scales):
 
 def top_shelf(name, base):
     def render(size):
-        canvas = background(size, gradient=True)
+        canvas = background(size)
         art = round(size[1] * 0.9)
         canvas.alpha_composite(layer([PLAY, *WASHES], size, art))
         return canvas
