@@ -179,9 +179,13 @@ import Testing
     }
 
     @Test func explicitPortOrSchemeIsRespected() throws {
-        #expect(try URL.jellyfinCandidates("prattle:8096").map(\.absoluteString) == ["http://prattle:8096"])
+        #expect(try URL.jellyfinCandidates("http://prattle:8096").map(\.absoluteString) == ["http://prattle:8096"])
         #expect(try URL.jellyfinCandidates("https://jf.example.com/base").map(\.absoluteString)
             == ["https://jf.example.com/base", "https://jf.example.com:8920/base"])
+    }
+
+    @Test func portWithoutSchemeTriesBoth() throws {
+        #expect(try URL.jellyfinCandidates("prattle:8920").map(\.absoluteString) == ["http://prattle:8920", "https://prattle:8920"])
     }
 
     /// `IMBUE_FIND=prattle swift test --filter findsATypedServer` resolves any address the way the login screen does.

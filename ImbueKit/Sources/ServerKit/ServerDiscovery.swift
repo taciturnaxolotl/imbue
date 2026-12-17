@@ -165,10 +165,14 @@ extension URL {
     public static func jellyfinCandidates(_ input: String) throws -> [URL] {
         let typed = try jellyfinServer(input)
         let hasScheme = input.contains("://")
-        guard typed.port == nil, var parts = URLComponents(url: typed, resolvingAgainstBaseURL: false) else { return [typed] }
-        let options: [(scheme: String, port: Int?)] = hasScheme
-            ? (typed.scheme == "https" ? [("https", nil), ("https", 8920)] : [("http", 8096), ("http", nil)])
-            : [("http", 8096), ("https", nil), ("https", 8920), ("http", nil)]
+        guard !(hasScheme && typed.port != nil), var parts = URLComponents(url: typed, resolvingAgainstBaseURL: false) else { return [typed] }
+        let options: [(scheme: String, port: Int?)] = if let port = typed.port {
+            [("http", port), ("https", port)]
+        } else if hasScheme {
+            typed.scheme == "https" ? [("https", nil), ("https", 8920)] : [("http", 8096), ("http", nil)]
+        } else {
+            [("http", 8096), ("https", nil), ("https", 8920), ("http", nil)]
+        }
         return options.compactMap { option in
             parts.scheme = option.scheme
             parts.port = option.port
