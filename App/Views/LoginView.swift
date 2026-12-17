@@ -6,7 +6,7 @@ struct LoginView: View {
     @Environment(AppModel.self) private var model
     /// Set when adding a server from Settings, where there is somewhere to go back to.
     var cancel: (() -> Void)?
-    @State private var address = ""
+    @State private var address: String
     @State private var server: DiscoveredServer?
     @State private var username = ""
     @State private var password = ""
@@ -14,6 +14,14 @@ struct LoginView: View {
     @State private var busy = false
     @State private var found: [DiscoveredServer] = []
     @State private var scanning = false
+    /// A server to look up straight away, as one another device uses.
+    private let initialAddress: String
+
+    init(address: String = "", cancel: (() -> Void)? = nil) {
+        _address = State(initialValue: address)
+        initialAddress = address
+        self.cancel = cancel
+    }
     #if os(tvOS)
     @State private var phone = PhoneSignIn()
     #endif
@@ -23,6 +31,9 @@ struct LoginView: View {
             content
                 .onSubmit { Task { await submit() } }
                 .onChange(of: [address, username, password]) { error = nil }
+                .task {
+                    if !initialAddress.isEmpty, server == nil { await connect() }
+                }
                 .task {
                     scanning = true
                     for await server in ServerDiscovery.scan(device: AppModel.device) { found.append(server) }

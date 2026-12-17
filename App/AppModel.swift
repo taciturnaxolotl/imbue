@@ -13,8 +13,15 @@ import UIKit
 final class AppModel {
     /// Every account signed in on this device, each its own server and user with its own token.
     private(set) var sessions: [Session] = [] {
-        didSet { clients = Self.clients(for: sessions, reusing: clients) }
+        didSet {
+            clients = Self.clients(for: sessions, reusing: clients)
+            cloud?.push()
+            cloudAccountsChanged()
+        }
     }
+    /// Accounts used on the user's other devices and not signed in to here, to offer signing in.
+    private(set) var suggestedAccounts: [AccountHint] = []
+    @ObservationIgnored private var cloud: CloudSync?
     /// A client per account, built once per session so their URL caches and state carry over.
     @ObservationIgnored private var clients: [JellyfinClient] = []
     /// The account browse screens and Settings are showing.
@@ -27,10 +34,16 @@ final class AppModel {
     let downloads = Downloads()
     let connectivity = Connectivity()
     var settings = PlayerSettings.load() {
-        didSet { settings.save() }
+        didSet {
+            settings.save()
+            cloud?.push()
+        }
     }
     var homeLayout = HomeLayout.load() {
-        didSet { homeLayout.save() }
+        didSet {
+            homeLayout.save()
+            cloud?.push()
+        }
     }
     #if os(iOS)
     /// A TV asking, over the pairing link, to be signed in with this account.
@@ -67,6 +80,19 @@ final class AppModel {
         pairing = PairingListener(model: self)
         pairing?.start()
         #endif
+        cloud = CloudSync(model: self)
+        cloudAccountsChanged()
+    }
+
+    /// Another device signed in or out somewhere, or this one did.
+    func cloudAccountsChanged() {
+        let here = Set(sessions.map(\.accountID))
+        suggestedAccounts = (cloud?.accounts ?? []).filter { !here.contains($0.id) }
+    }
+
+    /// Stops suggesting an account on every device.
+    func forget(_ hint: AccountHint) {
+        cloud?.forget(hint)
     }
 
     /// Sessions saved before the server's id was kept learn it once, quietly, the next time each server answers.
@@ -163,7 +189,10 @@ final class AppModel {
     /// Servers signed in to before, newest first, offered again on the login screen.
     var recentServers: [String] {
         get { UserDefaults.standard.stringArray(forKey: "recentServers") ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: "recentServers") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "recentServers")
+            cloud?.push()
+        }
     }
 
     /// Signs out of the account shown, ending its token on the server, and shows the next one if there is one.

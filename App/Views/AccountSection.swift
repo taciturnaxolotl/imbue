@@ -64,9 +64,34 @@ struct AccountSection: View {
 struct OtherAccountsSection: View {
     @Environment(AppModel.self) private var model
     @State private var adding = false
+    /// A server from another device to sign in to here.
+    @State private var joining: AccountHint?
 
     var body: some View {
         let others = model.sessions.filter { $0 != model.client?.session }
+        if !model.suggestedAccounts.isEmpty {
+            Section {
+                ForEach(model.suggestedAccounts) { hint in
+                    Button { joining = hint } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sign in to \(hint.serverName)")
+                            Text("as \(hint.userName) · \(hint.server.host() ?? "")").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .contextMenu {
+                        Button("Stop Suggesting", systemImage: "eye.slash", role: .destructive) { model.forget(hint) }
+                    }
+                }
+            } header: {
+                Text("On Your Other Devices")
+            } footer: {
+                Text("Each device signs in for itself, so signing out of one leaves the others signed in.")
+            }
+            .sheet(item: $joining) { hint in
+                LoginView(address: hint.server.absoluteString) { joining = nil }
+            }
+            .onChange(of: model.client?.session) { joining = nil }
+        }
         Section {
             ForEach(others, id: \.accountID) { session in
                 Button { model.switchTo(session) } label: {
