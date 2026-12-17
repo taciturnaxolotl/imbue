@@ -52,6 +52,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: imbue
+        # Only standard HTTPS, which is exempt, so uploads skip the export compliance question.
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UIRequiresFullScreen: false
