@@ -45,7 +45,7 @@ struct AccountSection: View {
             }
             #if os(iOS)
             Button { approvingSignIn = true } label: {
-                Label("Sign In a TV", systemImage: "appletv")
+                Label("Sign In Another Device", systemImage: "person.badge.key")
             }
             .sheet(isPresented: $approvingSignIn) { ApproveSignInSheet() }
             #endif

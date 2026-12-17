@@ -24,7 +24,7 @@ struct QuickConnectPanel: View {
                 if let status {
                     Text(status).font(.callout).foregroundStyle(Color.imbueAccent).multilineTextAlignment(.center)
                 } else {
-                    Text("Approve it in imbue on your iPhone (Settings, Sign In a TV) or in Jellyfin on the web (Profile, Quick Connect).")
+                    Text("Approve it in imbue on another device (Settings, Sign In Another Device) or in Jellyfin on the web (Profile, Quick Connect).")
                         .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
             } else if let trouble {
@@ -87,7 +87,7 @@ struct ApproveSignInSheet: View {
                         #endif
                         .onChange(of: code) { code = String(code.filter(\.isNumber).prefix(6)); error = nil }
                 } footer: {
-                    Text("Enter the code your TV or other device shows. It signs in as \(client.session.user.name) on \(client.session.serverName).")
+                    Text("Enter the code the other device shows. It signs in as \(client.session.user.name) on \(client.session.serverName).")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
@@ -96,7 +96,7 @@ struct ApproveSignInSheet: View {
                     Section { Label("Approved. The other device is signing in.", systemImage: "checkmark.circle.fill") }
                 }
             }
-            .navigationTitle("Sign In a TV")
+            .navigationTitle("Sign In Another Device")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

@@ -59,7 +59,7 @@ enum Metrics {
     static let titleLogo = CGSize(width: 280, height: 110)
     static let episodeThumbWidth: CGFloat = 150
     static let downloadThumbWidth: CGFloat = 112
-    static let quickConnectDigits: CGFloat = 40
+    static let quickConnectDigits: CGFloat = 34
     #endif
 }
 
