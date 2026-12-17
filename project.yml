@@ -43,6 +43,11 @@ targets:
         ENABLE_PREVIEWS: YES
         # LibDovi ships no x86_64 tvOS simulator slice
         "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
+    entitlements:
+      path: App/Imbue.entitlements
+      properties:
+        # Settings and the account list (never tokens) follow the user between devices.
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
     info:
       path: App/Info.plist
       properties:
