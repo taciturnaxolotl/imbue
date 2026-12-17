@@ -6,6 +6,8 @@ import SwiftUI
 struct QuickConnectPanel: View {
     @Environment(AppModel.self) private var model
     let server: DiscoveredServer
+    /// What a paired phone is doing with the code, in place of the hint.
+    var status: String? = nil
     /// Each new code, for a paired phone to approve.
     var onCode: (String) -> Void = { _ in }
     @State private var code: String?
@@ -14,12 +16,17 @@ struct QuickConnectPanel: View {
     var body: some View {
         VStack(spacing: 8) {
             if let code {
-                Text("Or approve this code").foregroundStyle(.secondary)
+                Text(Platform.isTV ? "With a code" : "Or approve this code")
+                    .font(Platform.isTV ? .headline : .body).foregroundStyle(.secondary)
                 Text(Self.spaced(code))
                     .font(.system(size: Metrics.quickConnectDigits, weight: .semibold, design: .rounded).monospacedDigit())
                     .accessibilityLabel(code.map(String.init).joined(separator: " "))
-                Text("in imbue on your iPhone (Settings, Sign In a TV), or in Jellyfin on the web (Profile, Quick Connect).")
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if let status {
+                    Text(status).font(.callout).foregroundStyle(Color.imbueAccent).multilineTextAlignment(.center)
+                } else {
+                    Text("Approve it in imbue on your iPhone (Settings, Sign In a TV) or in Jellyfin on the web (Profile, Quick Connect).")
+                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
             } else if let trouble {
                 Text(trouble).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }

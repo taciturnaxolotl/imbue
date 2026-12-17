@@ -52,41 +52,51 @@ struct LoginView: View {
     /// No Form on tvOS: fields there are their own focus platters, so a list row around one reads as a box in a box.
     private var content: some View {
         ScrollView {
-            VStack(spacing: 40) {
+            VStack(spacing: 48) {
                 header
-                VStack(spacing: 24) {
-                    if let server {
-                        HStack {
-                            Text(server.info.serverName).bold()
-                            Text(server.address.host() ?? "").foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Change server", action: changeServer)
-                        }
-                    }
-                    // A resting field is darker than this page; the buttons' platter shows where it is.
-                    fields.background(.fill.tertiary, in: .capsule)
-                    if let error { Text(error).foregroundStyle(.red) }
-                    Button { Task { await submit() } } label: {
-                        submitLabel.frame(maxWidth: .infinity)
-                    }
-                    .disabled(!canSubmit)
-                }
-                if let status = phone.status { Text(status).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-                if let server {
-                    QuickConnectPanel(server: server) { code in Task { await phone.offer(code: code) } }
-                } else {
-                    PhoneSignInButton { endpoint in
-                        Task {
-                            guard let found = await phone.pair(with: endpoint) else { return }
-                            withAnimation { server = found; error = nil }
-                        }
-                    }
-                    suggestions
-                }
+                if let server { signInStep(server) } else { serverStep }
             }
-            .frame(width: Metrics.formWidth)
             .padding(.vertical, 60)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var serverStep: some View {
+        VStack(spacing: 24) {
+            // A resting field is darker than this page; the buttons' platter shows where it is.
+            fields.background(.fill.tertiary, in: .capsule)
+            if let error { Text(error).foregroundStyle(.red) }
+            Button { Task { await submit() } } label: { submitLabel.frame(maxWidth: .infinity) }
+                .disabled(!canSubmit)
+            if let status = phone.status { Text(status).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            PhoneSignInButton { endpoint in
+                Task {
+                    guard let found = await phone.pair(with: endpoint) else { return }
+                    withAnimation { server = found; error = nil }
+                }
+            }
+            suggestions.padding(.top, 16)
+        }
+        .frame(width: Metrics.formWidth)
+    }
+
+    /// Two ways in side by side, as TV sign-in screens lay them out: a password, or a code approved elsewhere.
+    private func signInStep(_ server: DiscoveredServer) -> some View {
+        VStack(spacing: 48) {
+            HStack(alignment: .top, spacing: 0) {
+                VStack(spacing: 24) {
+                    Text("With your password").font(.headline).foregroundStyle(.secondary)
+                    fields.background(.fill.tertiary, in: .capsule)
+                    if let error { Text(error).foregroundStyle(.red).multilineTextAlignment(.center) }
+                    Button { Task { await submit() } } label: { submitLabel.frame(maxWidth: .infinity) }
+                        .disabled(!canSubmit)
+                }
+                .frame(width: 620)
+                Rectangle().fill(.quaternary).frame(width: 1, height: 340).padding(.horizontal, 72)
+                QuickConnectPanel(server: server, status: phone.status) { code in Task { await phone.offer(code: code) } }
+                    .frame(width: 620)
+            }
+            Button("Change Server", action: changeServer)
         }
     }
     #else
