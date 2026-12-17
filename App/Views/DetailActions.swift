@@ -106,12 +106,26 @@ struct RoundButton: View {
     }
 
     static func face(systemImage: String, active: Bool = false) -> some View {
+        RoundFace(systemImage: systemImage, active: active)
+    }
+}
+
+/// The round button's look. On tvOS focus turns it white with a dark glyph, as system buttons do; a dark fill
+/// that only grows and casts a shadow is barely visible from the couch.
+private struct RoundFace: View {
+    @Environment(\.isFocused) private var focused
+    let systemImage: String
+    let active: Bool
+    private let diameter = RoundButton.diameter
+
+    var body: some View {
         Image(systemName: systemImage)
             .font(.system(size: diameter * 0.38, weight: .medium))
-            .foregroundStyle(active ? Color.imbueAccent : .white)
+            .foregroundStyle(focused ? Color.imbueInk : active ? Color.imbueAccent : .white)
             .frame(width: diameter, height: diameter)
-            .background(Color.imbueFill, in: .circle)
+            .background(focused ? Color.white : Color.imbueFill, in: .circle)
             .contentShape(.circle)
+            .animation(.easeOut(duration: 0.15), value: focused)
     }
 }
 
