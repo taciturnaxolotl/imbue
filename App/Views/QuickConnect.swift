@@ -1,8 +1,15 @@
 import ServerKit
 import SwiftUI
 
-/// Signs in without typing: shows a Quick Connect code that a device already signed in approves, then takes
-/// over the session the server issues to this one. Shows nothing when the server has Quick Connect off.
+/// "123 456", easier to read across a room.
+func spacedCode(_ code: String) -> String {
+    code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code
+}
+
+#if os(tvOS)
+/// Signs in without typing, which only a TV needs; a phone or iPad has a keyboard and its own password manager.
+/// Shows a Quick Connect code that a device already signed in approves, then takes over the session the server
+/// issues to this one. Shows nothing when the server has Quick Connect off.
 struct QuickConnectPanel: View {
     @Environment(AppModel.self) private var model
     let server: DiscoveredServer
@@ -16,9 +23,8 @@ struct QuickConnectPanel: View {
     var body: some View {
         VStack(spacing: 8) {
             if let code {
-                Text(Platform.isTV ? "With a code" : "Or approve this code")
-                    .font(Platform.isTV ? .headline : .body).foregroundStyle(.secondary)
-                Text(Self.spaced(code))
+                Text("With a code").font(.headline).foregroundStyle(.secondary)
+                Text(spacedCode(code))
                     .font(.system(size: Metrics.quickConnectDigits, weight: .semibold, design: .rounded).monospacedDigit())
                     .accessibilityLabel(code.map(String.init).joined(separator: " "))
                 if let status {
@@ -58,12 +64,9 @@ struct QuickConnectPanel: View {
             }
         }
     }
-
-    /// "123 456", easier to read across a room.
-    static func spaced(_ code: String) -> String {
-        code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code
-    }
 }
+
+#endif
 
 /// Approves the code another device shows, signing it in as this user on this server. That device gets its
 /// own token; nothing of this device's session leaves it.

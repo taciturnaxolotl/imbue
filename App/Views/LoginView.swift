@@ -146,11 +146,6 @@ struct LoginView: View {
                 .listRowBackground(Color.clear)
                 .listSectionSpacing(.compact)
             }
-
-            if let server {
-                Section { QuickConnectPanel(server: server) }
-                    .listRowBackground(Color.clear)
-            }
         }
         .scrollContentBackground(.hidden)
         .scrollBounceBehavior(.basedOnSize)

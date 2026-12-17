@@ -52,7 +52,7 @@ private struct AppRoot: View {
             Button("Cancel", role: .cancel) { answer(request, false) }
         } message: { request in
             if let session = model.client?.session {
-                Text("\(request.deviceName) wants to sign in to \(session.serverName) as \(session.user.name). Its code is \(QuickConnectPanel.spaced(request.code)).")
+                Text("\(request.deviceName) wants to sign in to \(session.serverName) as \(session.user.name). Its code is \(spacedCode(request.code)).")
             }
         }
         #endif
