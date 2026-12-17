@@ -264,7 +264,7 @@ public struct JellyfinClient: Sendable {
         async let info: ServerInfo = transport.get("System/Info/Public")
         let (user, server) = try await (me, info)
         let image = user.primaryImageTag.map {
-            transport.url("Users/\(session.user.id)/Images/Primary", ["tag": $0, "maxWidth": "240", "quality": "90"])
+            transport.url("Users/\(session.user.id)/Images/Primary", ["tag": $0, "maxWidth": "400", "quality": "90"])
         }
         return Account(imageURL: image, isAdministrator: user.policy?.isAdministrator ?? false,
                        canDownload: user.policy?.enableContentDownloading ?? false, serverVersion: server.version)

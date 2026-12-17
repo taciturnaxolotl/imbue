@@ -11,25 +11,32 @@ struct AccountSection: View {
 
     var body: some View {
         let session = client.session
+        #if os(tvOS)
+        // A profile above the list, as tvOS's own account pages have it, rather than a row that can't take focus.
         Section {
+            VStack(spacing: 10) {
+                Avatar(name: session.user.name, url: account?.imageURL, size: 150)
+                    .padding(.bottom, 6)
+                nameLine(session)
+                Text(serverLine).font(.callout).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 20)
+        }
+        .listRowBackground(Color.clear)
+        #endif
+        Section {
+            #if os(iOS)
             HStack(spacing: 16) {
-                Avatar(name: session.user.name, url: account?.imageURL)
+                Avatar(name: session.user.name, url: account?.imageURL, size: 64)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(session.user.name).font(.title2.bold())
-                        if account?.isAdministrator == true {
-                            Text("Admin").font(.caption2.bold()).textCase(.uppercase)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Color.imbueInk, in: .capsule)
-                                .foregroundStyle(Color.imbueAccent)
-                        }
-                    }
-                    Text(session.serverName).foregroundStyle(.white.opacity(0.85))
+                    nameLine(session)
                     Text(serverLine).font(.caption).foregroundStyle(Color.imbueSecondary)
                 }
                 .lineLimit(1)
             }
             .padding(.vertical, 6)
+            #endif
 
             if Platform.opensLinks {
                 Link(destination: client.webURL) {
@@ -50,14 +57,37 @@ struct AccountSection: View {
                     Text("Your watch history stays on the server.")
                 }
         }
-        .task { account = try? await client.account() }
+        .task(id: client.session) {
+            // The account answers alongside everything else at launch, so a busy server gets a few more chances.
+            for delay in [0, 3, 10] {
+                try? await Task.sleep(for: .seconds(delay))
+                if let answer = try? await client.account() { account = answer; return }
+            }
+        }
     }
 
-    /// "prattle:8096 · Jellyfin 10.11.2", the version arriving once the server answers.
+    /// The user's name, with an Admin badge for administrators, and on iOS the server under it.
+    @ViewBuilder private func nameLine(_ session: Session) -> some View {
+        HStack(spacing: 8) {
+            Text(session.user.name).font(.title2.bold())
+            if account?.isAdministrator == true {
+                Text("Admin").font(.caption2.bold()).textCase(.uppercase)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.imbueInk, in: .capsule)
+                    .foregroundStyle(Color.imbueAccent)
+            }
+        }
+        #if os(iOS)
+        Text(session.serverName).foregroundStyle(.white.opacity(0.85))
+        #endif
+    }
+
+    /// "prattle:8096 · Jellyfin 10.11.2", the version arriving once the server answers; on tvOS led by its name.
     private var serverLine: String {
         let server = client.session.server
         let address = [server.host(), server.port.map(String.init)].compactMap { $0 }.joined(separator: ":")
-        return [address, account.map { "Jellyfin \($0.serverVersion)" }].compactMap { $0 }.joined(separator: " · ")
+        let name = Platform.isTV && client.session.serverName != server.host() ? client.session.serverName : nil
+        return [name, address, account.map { "Jellyfin \($0.serverVersion)" }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -120,7 +150,7 @@ struct OtherAccountsSection: View {
 private struct Avatar: View {
     let name: String
     let url: URL?
-    private let size: CGFloat = 64
+    let size: CGFloat
 
     var body: some View {
         AsyncImage(url: url) { image in
