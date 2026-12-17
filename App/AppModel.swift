@@ -91,12 +91,37 @@ final class AppModel {
     }
 
     /// Whether this device has an account on the server: by its id when both sides know it, else its address.
+    /// One server can answer at several addresses (a name, its IP), so an address the server's id is known for
+    /// counts as that server wherever it was signed in from.
     func isSignedIn(serverID: String?, address: URL?) -> Bool {
-        sessions.contains { session in
-            if let serverID, let known = session.serverID { return serverID == known }
+        let id = serverID ?? address.flatMap(self.serverID(at:))
+        return sessions.contains { session in
+            if let id, let known = session.serverID ?? self.serverID(at: session.server) { return id == known }
             guard let address else { return false }
             return Self.sameServer(session.server, address)
         }
+    }
+
+    /// The id of the server last seen answering at `address`.
+    func serverID(at address: URL) -> String? {
+        knownServers[Self.addressKey(address)]
+    }
+
+    /// Notes which server answered at an address, as discovery, sign-in and lookups find out.
+    func remember(_ server: DiscoveredServer) {
+        let key = Self.addressKey(server.address)
+        guard knownServers[key] != server.id else { return }
+        knownServers[key] = server.id
+    }
+
+    /// Address (host:port) to server id, kept on this device.
+    private var knownServers: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "knownServers") as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "knownServers") }
+    }
+
+    private static func addressKey(_ url: URL) -> String {
+        "\(url.host()?.lowercased() ?? ""):\(url.port ?? (url.scheme == "https" ? 443 : 80))"
     }
 
     /// Host and port, ignoring case, scheme and any trailing path.
@@ -138,6 +163,7 @@ final class AppModel {
     /// Takes over a session from either sign-in: password, or a Quick Connect code approved elsewhere. Signing in
     /// again to an account already here replaces its token; either way it becomes the one shown.
     func signIn(_ session: Session) {
+        if let id = session.serverID { knownServers[Self.addressKey(session.server)] = id }
         if let index = sessions.firstIndex(where: { $0.accountID == session.accountID }) {
             sessions[index] = session
         } else {

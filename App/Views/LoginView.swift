@@ -35,8 +35,19 @@ struct LoginView: View {
                     if !initialAddress.isEmpty, server == nil { await connect() }
                 }
                 .task {
+                    // Recent addresses learn which server they are, so one server under two names shows once.
+                    for address in model.recentServers {
+                        guard let url = URL(string: address), model.serverID(at: url) == nil,
+                              let found = try? await ServerDiscovery.find(address, device: AppModel.device, timeout: 3) else { continue }
+                        model.remember(found)
+                    }
+                }
+                .task {
                     scanning = true
-                    for await server in ServerDiscovery.scan(device: AppModel.device) { found.append(server) }
+                    for await server in ServerDiscovery.scan(device: AppModel.device) {
+                        model.remember(server)
+                        found.append(server)
+                    }
                     scanning = false
                 }
                 .toolbar {
@@ -102,15 +113,12 @@ struct LoginView: View {
     #else
     private var content: some View {
         Form {
-            Section { header.padding(.vertical, 12) }
+            Section { header }
                 .listRowBackground(Color.clear)
 
+            // The server is named in the header, so the form is just the fields and fits a phone without scrolling.
             if let server {
-                Section {
-                    LabeledContent(server.info.serverName, value: server.address.host() ?? "")
-                    Button("Change server", action: changeServer)
-                }
-                Section { fields }
+                Section { fields } footer: { Text("At \(server.address.host() ?? server.address.absoluteString)") }
             } else {
                 Section { fields } footer: { Text("Enter the address of your server") }
                 suggestions
@@ -128,12 +136,24 @@ struct LoginView: View {
             }
             .listRowBackground(canSubmit ? Color.imbueCream : Color.imbueFill)
 
+            if server != nil {
+                // Under the main action, quieter than it, as sign-in screens put the way back.
+                Section {
+                    Button("Use a Different Server", action: changeServer)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                }
+                .listRowBackground(Color.clear)
+                .listSectionSpacing(.compact)
+            }
+
             if let server {
                 Section { QuickConnectPanel(server: server) }
                     .listRowBackground(Color.clear)
             }
         }
         .scrollContentBackground(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: Metrics.formWidth)
         .frame(maxWidth: .infinity)
     }
@@ -141,7 +161,7 @@ struct LoginView: View {
 
     private var header: some View {
         VStack(spacing: 6) {
-            ImbueMark().padding(.bottom, 8)
+            ImbueMark(size: Platform.isTV ? 88 : 64).padding(.bottom, Platform.isTV ? 8 : 4)
             Text("imbue").font(.largeTitle.bold())
             Text(server.map { "Sign in to \($0.info.serverName)" } ?? "Connect to your Jellyfin server")
                 .foregroundStyle(.secondary)
@@ -182,9 +202,16 @@ struct LoginView: View {
 
     private var suggestions: some View {
         // Servers this device is already signed in to aren't offered again, as when adding a second one.
-        ServerSuggestions(found: found.filter { !model.isSignedIn(serverID: $0.id, address: $0.address) },
-                          recent: model.recentServers.filter { !model.isSignedIn(serverID: nil, address: URL(string: $0)) },
-                          scanning: scanning) { picked in
+        let foundIDs = Set(found.map(\.id))
+        return ServerSuggestions(
+            found: found.filter { !model.isSignedIn(serverID: $0.id, address: $0.address) },
+            // A recent address for a server found on the network, or already signed in to, would repeat it.
+            recent: model.recentServers.filter { address in
+                guard let url = URL(string: address) else { return false }
+                if let id = model.serverID(at: url), foundIDs.contains(id) { return false }
+                return !model.isSignedIn(serverID: nil, address: url)
+            },
+            scanning: scanning) { picked in
             address = picked
             error = nil
             Task { await connect() }
@@ -214,6 +241,7 @@ struct LoginView: View {
         defer { busy = false }
         do {
             let found = try await ServerDiscovery.find(address, device: AppModel.device)
+            model.remember(found)
             withAnimation { server = found; error = nil }
         } catch {
             self.error = error.localizedDescription
