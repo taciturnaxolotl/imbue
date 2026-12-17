@@ -240,12 +240,25 @@ struct ItemCard: View {
 
 /// What a card draws, for the cards that do something other than open the item.
 struct CardFace: View {
+    @Environment(\.isFocused) private var focused
     let item: Item
     var style: CardStyle = .poster
     let width: CGFloat?
     var caption: String?
 
     var body: some View {
+        #if os(tvOS)
+        // Apple's poster lockup: artwork and labels as siblings in the button's label, so the borderless style
+        // lifts the art and slides the labels down with it in one motion. Labels sit grey until focused.
+        Artwork(item: item, style: style)
+            .frame(width: width)
+        Marquee(text: title, active: focused)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(focused ? .white : Color.imbueSecondary)
+            .frame(width: width)
+        Text(caption ?? subtitle ?? " ").font(.caption).foregroundStyle(Color.imbueSecondary).lineLimit(1)
+            .frame(width: width)
+        #else
         VStack(alignment: .leading, spacing: 6) {
             Artwork(item: item, style: style)
             VStack(alignment: .leading, spacing: 1) {
@@ -257,6 +270,7 @@ struct CardFace: View {
         }
         .frame(width: width)
         .contentShape(.rect)
+        #endif
     }
 
     /// Posters name the episode under its show; wide cards name the show over the episode.
@@ -280,13 +294,20 @@ struct SectionHeader: View {
             Text(title).font(.title2.bold()).foregroundStyle(.white).lineLimit(1)
             Spacer(minLength: 12)
             if let destination {
-                NavigationLink(value: destination) {
-                    Text("See All").font(.subheadline.weight(.medium)).foregroundStyle(Color.imbueAccent)
-                }
-                .buttonStyle(.plain)
+                NavigationLink(value: destination) { SeeAllLabel() }
+                    .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, Metrics.screenPadding)
+    }
+}
+
+/// The accent blue at rest; on tvOS, dark ink once focused, since the blue all but vanishes on the white platter.
+private struct SeeAllLabel: View {
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        Text("See All").font(.subheadline.weight(.medium)).foregroundStyle(focused ? Color.imbueInk : Color.imbueAccent)
     }
 }
 
@@ -342,5 +363,49 @@ struct CardGrid<Content: View>: View {
                   spacing: Metrics.gridRowSpacing, content: { content })
             .padding(.horizontal, Metrics.screenPadding)
             .padding(.vertical, 12)
+    }
+}
+
+/// One line of text that, a moment after becoming `active` and only if too long for its width, scrolls round in a
+/// loop as tvOS labels do. Until then it stays exactly as drawn, centred and cut short, so the focus lift moves
+/// still text; the strip starts where the cut-short text already sits.
+struct Marquee: View {
+    let text: String
+    let active: Bool
+    @State private var textWidth: CGFloat = 0
+    @State private var boxWidth: CGFloat = 0
+    @State private var rolling = false
+    @State private var offset: CGFloat = 0
+    private let gap: CGFloat = 40
+
+    var body: some View {
+        Text(text).lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .opacity(rolling ? 0 : 1)
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { boxWidth = $0 }
+            .overlay(alignment: .leading) {
+                if rolling {
+                    HStack(spacing: gap) { Text(text); Text(text) }
+                        .fixedSize()
+                        .offset(x: offset)
+                }
+            }
+            .background {
+                Text(text).fixedSize().hidden()
+                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { textWidth = $0 }
+            }
+            .clipped()
+            .task(id: active) {
+                rolling = false
+                offset = 0
+                guard active, textWidth > boxWidth + 1 else { return }
+                // Let the lift settle first.
+                try? await Task.sleep(for: .seconds(1.2))
+                guard !Task.isCancelled else { return }
+                rolling = true
+                withAnimation(.linear(duration: Double(textWidth + gap) / 60).repeatForever(autoreverses: false)) {
+                    offset = -(textWidth + gap)
+                }
+            }
     }
 }
