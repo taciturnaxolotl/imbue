@@ -9,7 +9,7 @@ struct HeroCarousel: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: Metrics.heroSpacing) {
                 ForEach(items) { item in
-                    HeroCard(item: item).containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
+                    HeroCard(item: item, banner: alone).containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
                 }
             }
             .scrollTargetLayout()
@@ -19,23 +19,30 @@ struct HeroCarousel: View {
         .scrollClipDisabled()
     }
 
-    /// Fills the columns, leaving room for the next card to peek in when there is one.
+    /// Fewer cards than columns (on tvOS, a single one) would leave the row half empty, so they share its width.
+    private var alone: Bool { items.count < Metrics.heroColumns }
+
+    /// Fills the columns, leaving room for the next card to peek in when there is one. The width is already
+    /// inside the content margins.
     private func cardWidth(in width: CGFloat) -> CGFloat {
-        let columns = Metrics.heroColumns
+        let columns = alone ? items.count : Metrics.heroColumns
         let peek = items.count > columns ? Metrics.heroSpacing + Metrics.heroPeek : 0
         let gaps = CGFloat(columns - 1) * Metrics.heroSpacing + peek
-        return (width - Metrics.screenPadding * 2 - gaps) / CGFloat(columns)
+        return (width - gaps) / CGFloat(columns)
     }
 }
 
 struct HeroCard: View {
     @Environment(AppModel.self) private var model
     let item: Item
+    /// Stretched across the row, so cropped cinema-wide to keep it off the bottom of the screen.
+    var banner = false
 
     var body: some View {
         NavigationLink(value: item) {
             VStack(alignment: .leading, spacing: 10) {
-                Artwork(item: item, style: .wide, corner: Metrics.heroCorner, imageWidth: Metrics.heroImageWidth)
+                Artwork(item: item, style: .wide, corner: Metrics.heroCorner,
+                        imageWidth: Metrics.heroImageWidth * (banner ? 2 : 1), aspect: banner ? 2.4 : nil)
                     .overlay { PlayGlyph() }
                     .playSource("hero-\(item.id)")
                 VStack(alignment: .leading, spacing: 2) {

@@ -52,11 +52,13 @@ struct Artwork: View {
     var style: CardStyle = .poster
     var corner: CGFloat = Metrics.cardCorner
     var imageWidth: CGFloat?
+    /// Overrides the style's shape, for a banner crop of the same art.
+    var aspect: CGFloat?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         Color.clear
-            .aspectRatio(style.aspect, contentMode: .fit)
+            .aspectRatio(aspect ?? style.aspect, contentMode: .fit)
             .overlay { ItemImage(item: item, kinds: style.imageKinds(for: item), width: imageWidth ?? style.width) }
             .overlay(alignment: .topTrailing) {
                 if item.isUnwatched { UnwatchedCorner() }
