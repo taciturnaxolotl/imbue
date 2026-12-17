@@ -49,8 +49,7 @@ struct AccountSection: View {
             }
             .sheet(isPresented: $approvingSignIn) { ApproveSignInSheet() }
             #endif
-            // tvOS turns a destructive row's red pale pink on the white focus platter; the dialog carries the warning there.
-            Button("Sign Out", role: Platform.isTV ? nil : .destructive) { confirmingSignOut = true }
+            Button(role: .destructive) { confirmingSignOut = true } label: { DestructiveLabel("Sign Out") }
                 .confirmationDialog("Sign out of \(session.serverName)?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
                     Button("Sign Out", role: .destructive) { model.signOut() }
                 } message: {
@@ -118,7 +117,7 @@ struct OtherAccountsSection: View {
             } footer: {
                 Text("Each device signs in for itself, so signing out of one leaves the others signed in.")
             }
-            .sheet(item: $joining) { hint in
+            .loginCover(item: $joining) { hint in
                 LoginView(address: hint.server.absoluteString) { joining = nil }
             }
             .onChange(of: model.client?.session) { joining = nil }
@@ -135,7 +134,7 @@ struct OtherAccountsSection: View {
             Button { adding = true } label: {
                 Label("Add a Server", systemImage: "plus.circle")
             }
-            .sheet(isPresented: $adding) {
+            .loginCover(isPresented: $adding) {
                 LoginView { adding = false }
             }
             // Signing in to the new server shows it, which is also the cue to put the sheet away.
@@ -167,5 +166,46 @@ private struct Avatar: View {
         .clipShape(.circle)
         .overlay { Circle().strokeBorder(.white.opacity(0.1)) }
         .accessibilityHidden(true)
+    }
+}
+
+/// A destructive row's title. tvOS draws a destructive label pale pink on the white focus platter, so there it
+/// turns a deep red on focus; elsewhere the role's own red stands.
+struct DestructiveLabel: View {
+    @Environment(\.isFocused) private var focused
+    @Environment(\.isEnabled) private var enabled
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        #if os(tvOS)
+        if enabled {
+            Text(title).foregroundStyle(focused ? Color(red: 0.75, green: 0.1, blue: 0.1) : .red)
+        } else {
+            Text(title)
+        }
+        #else
+        Text(title)
+        #endif
+    }
+}
+
+extension View {
+    /// The login screen over Settings: full screen on tvOS, whose sheets are too narrow for it; a sheet elsewhere.
+    @ViewBuilder func loginCover(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View) -> some View {
+        #if os(tvOS)
+        fullScreenCover(isPresented: isPresented, content: content)
+        #else
+        sheet(isPresented: isPresented, content: content)
+        #endif
+    }
+
+    @ViewBuilder func loginCover<Item: Identifiable>(item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> some View) -> some View {
+        #if os(tvOS)
+        fullScreenCover(item: item, content: content)
+        #else
+        sheet(item: item, content: content)
+        #endif
     }
 }

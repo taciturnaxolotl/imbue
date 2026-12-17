@@ -45,7 +45,7 @@ struct DownloadSettingsSection: View {
             // A TV row is taller than its text, so the bar gets room to sit inside it rather than on its edge.
             StorageBar().padding(.vertical, Platform.isTV ? 14 : 0)
             NavigationLink("Manage Downloads", value: Shelf.downloads)
-            Button("Remove All Downloads", role: Platform.isTV ? nil : .destructive) { confirmingRemoval = true }
+            Button(role: .destructive) { confirmingRemoval = true } label: { DestructiveLabel("Remove All Downloads") }
                 .disabled(downloads.downloads.isEmpty)
                 .confirmationDialog("Remove all downloads?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
                     Button("Remove All", role: .destructive) { downloads.removeAll() }
