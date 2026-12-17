@@ -32,6 +32,17 @@ public struct Session: Codable, Sendable, Hashable {
     public let user: User
     public let accessToken: String
     public let device: DeviceIdentity
+    /// The server's own id, which its items carry as `serverID`. Nil in sessions saved before it was kept.
+    public var serverID: String?
+
+    public init(server: URL, serverName: String, user: User, accessToken: String, device: DeviceIdentity, serverID: String? = nil) {
+        self.server = server
+        self.serverName = serverName
+        self.user = user
+        self.accessToken = accessToken
+        self.device = device
+        self.serverID = serverID
+    }
 }
 
 public enum JellyfinError: Error, Sendable, LocalizedError {

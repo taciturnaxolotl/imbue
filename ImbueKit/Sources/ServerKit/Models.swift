@@ -36,6 +36,7 @@ public struct UserData: Codable, Sendable, Hashable {
     public var unplayedItemCount: Int?
     public var played: Bool?
     public var isFavorite: Bool?
+    public var lastPlayedDate: Date?
 
     public init(playbackPositionTicks: Int64? = nil, playedPercentage: Double? = nil, unplayedItemCount: Int? = nil,
                 played: Bool? = nil, isFavorite: Bool? = nil) {
@@ -97,6 +98,9 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     }
 
     public let id: String
+    /// The server the item came from, as Jellyfin stamps every item. IDs are hashes of paths, so the same id
+    /// can name different items on two servers; this tells them apart.
+    public var serverID: String?
     public let name: String
     public let type: Kind
     public var overview: String?
@@ -104,6 +108,7 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     public var genres: [String]?
     public var productionYear: Int?
     public var premiereDate: Date?
+    public var dateCreated: Date?
     public var runTimeTicks: Int64?
     public var communityRating: Double?
     public var criticRating: Double?
@@ -131,11 +136,15 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     public var remoteTrailers: [MediaURL]?
 
     /// A stub that names an item before it's fetched, e.g. to navigate to an episode's series.
-    public init(id: String, name: String, type: Kind) {
+    public init(id: String, name: String, type: Kind, serverID: String? = nil) {
         self.id = id
         self.name = name
         self.type = type
+        self.serverID = serverID
     }
+
+    /// The item wherever it came from; unique across servers where `id` alone may not be.
+    public var ref: ItemRef { ItemRef(serverID: serverID, id: id) }
 
     public var runtime: TimeInterval? { runTimeTicks.map(Ticks.seconds) }
 
@@ -175,12 +184,23 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     /// A stub of the series above an episode or season, to navigate to.
     public var series: Item? {
         guard type.belongsToSeries, let seriesID else { return nil }
-        return Item(id: seriesID, name: seriesName ?? "Series", type: .series)
+        return Item(id: seriesID, name: seriesName ?? "Series", type: .series, serverID: serverID)
     }
 
     /// Whether the item has art of its own of this kind, without the parent fallbacks `imageURL` makes.
     public func hasImage(_ kind: ImageKind) -> Bool {
         kind == .backdrop ? backdropImageTags?.isEmpty == false : imageTags?[kind.rawValue] != nil
+    }
+}
+
+/// An item named by its server and id. The server is nil for items saved before servers were recorded.
+public struct ItemRef: Codable, Sendable, Hashable {
+    public var serverID: String?
+    public var id: Item.ID
+
+    public init(serverID: String?, id: Item.ID) {
+        self.serverID = serverID
+        self.id = id
     }
 }
 

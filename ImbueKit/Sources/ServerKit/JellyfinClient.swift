@@ -84,7 +84,7 @@ public struct JellyfinClient: Sendable {
     public let session: Session
     let transport: Transport
 
-    static let itemFields = "Overview,Genres,Taglines,ChildCount"
+    static let itemFields = "Overview,Genres,Taglines,ChildCount,DateCreated"
 
     public init(session: Session, urlSession: URLSession = .shared) {
         self.session = session
@@ -256,6 +256,11 @@ public struct JellyfinClient: Sendable {
     /// Whether the server answers at all, from its cheapest unauthenticated endpoint.
     public func ping() async throws {
         try await transport.send("GET", "System/Info/Public", cached: false)
+    }
+
+    /// The server's name, version and id, unauthenticated and never from the cache.
+    public func serverInfo() async throws -> ServerInfo {
+        try JSON.decoder.decode(ServerInfo.self, from: try await transport.send("GET", "System/Info/Public", cached: false))
     }
 
     /// The server's own web dashboard.

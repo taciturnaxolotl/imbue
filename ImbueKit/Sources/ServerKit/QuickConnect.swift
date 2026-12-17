@@ -6,7 +6,8 @@ struct AuthenticationResult: Decodable {
     let accessToken: String
 
     func session(on server: DiscoveredServer, device: DeviceIdentity) -> Session {
-        Session(server: server.address, serverName: server.info.serverName, user: user, accessToken: accessToken, device: device)
+        Session(server: server.address, serverName: server.info.serverName, user: user, accessToken: accessToken, device: device,
+                serverID: server.info.id)
     }
 }
 

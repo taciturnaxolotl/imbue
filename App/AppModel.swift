@@ -48,10 +48,22 @@ final class AppModel {
             self?.downloads.refresh()
         }
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
+        if client?.session.serverID == nil { Task { await recordServerID() } }
         #if os(iOS)
         pairing = PairingListener(model: self)
         pairing?.start()
         #endif
+    }
+
+    /// Sessions saved before the server's id was kept learn it once, quietly, the next time the server answers.
+    private func recordServerID() async {
+        guard let client, client.session.serverID == nil, let info = try? await client.serverInfo(),
+              self.client?.session == client.session else { return }
+        var session = client.session
+        session.serverID = info.id
+        Keychain.session = session
+        self.client = JellyfinClient(session: session, urlSession: Self.urlSession)
+        downloads.connect(self.client)
     }
 
     func signIn(to server: DiscoveredServer, username: String, password: String) async throws {
