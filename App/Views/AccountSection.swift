@@ -60,6 +60,36 @@ struct AccountSection: View {
     }
 }
 
+/// The other accounts signed in on this device, one tap from being shown, and a way to add another server.
+struct OtherAccountsSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var adding = false
+
+    var body: some View {
+        let others = model.sessions.filter { $0 != model.client?.session }
+        Section {
+            ForEach(others, id: \.accountID) { session in
+                Button { model.switchTo(session) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.serverName)
+                        Text("\(session.user.name) · \(session.server.host() ?? "")").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Button { adding = true } label: {
+                Label("Add a Server", systemImage: "plus.circle")
+            }
+            .sheet(isPresented: $adding) {
+                LoginView { adding = false }
+            }
+            // Signing in to the new server shows it, which is also the cue to put the sheet away.
+            .onChange(of: model.client?.session) { adding = false }
+        } header: {
+            if !others.isEmpty { Text("Other Accounts") }
+        }
+    }
+}
+
 /// The user's server picture, or their initial on the icon's blue while it loads or when they have none.
 private struct Avatar: View {
     let name: String

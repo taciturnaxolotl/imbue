@@ -9,6 +9,7 @@ struct SettingsView: View {
         @Bindable var model = model
         Form {
             AccountSection()
+            OtherAccountsSection()
             Section {
                 Picker("Streaming quality", selection: $model.settings.streamingQuality) {
                     Text("Auto").tag(StreamingQuality.auto)

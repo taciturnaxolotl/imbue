@@ -4,6 +4,8 @@ import SwiftUI
 /// Two steps: find a server that answers as Jellyfin, then sign in to it.
 struct LoginView: View {
     @Environment(AppModel.self) private var model
+    /// Set when adding a server from Settings, where there is somewhere to go back to.
+    var cancel: (() -> Void)?
     @State private var address = ""
     @State private var server: DiscoveredServer?
     @State private var username = ""
@@ -25,6 +27,11 @@ struct LoginView: View {
                     scanning = true
                     for await server in ServerDiscovery.scan(device: AppModel.device) { found.append(server) }
                     scanning = false
+                }
+                .toolbar {
+                    if let cancel {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+                    }
                 }
                 .imbueScreen()
         }

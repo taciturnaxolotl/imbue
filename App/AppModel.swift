@@ -11,6 +11,9 @@ import UIKit
 @MainActor
 @Observable
 final class AppModel {
+    /// Every account signed in on this device, each its own server and user with its own token.
+    private(set) var sessions: [Session] = []
+    /// The account browse screens and Settings are showing.
     private(set) var client: JellyfinClient? {
         didSet { connectivity.server = client?.session.server }
     }
@@ -42,7 +45,9 @@ final class AppModel {
             self?.libraryRevision += 1
             self?.downloads.sessionEnded(ended.item.id, at: ended.position, reported: ended.reported)
         }
-        client = Keychain.session.map { JellyfinClient(session: $0, urlSession: Self.urlSession) }
+        sessions = Keychain.sessions
+        let active = UserDefaults.standard.string(forKey: Self.activeKey)
+        client = (sessions.first { $0.accountID == active } ?? sessions.first).map { JellyfinClient(session: $0, urlSession: Self.urlSession) }
         // didSet doesn't run for assignments in init.
         connectivity.server = client?.session.server
         downloads.connect(client)
@@ -52,35 +57,56 @@ final class AppModel {
             self?.downloads.refresh()
         }
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
-        if client?.session.serverID == nil { Task { await recordServerID() } }
+        if sessions.contains(where: { $0.serverID == nil }) { Task { await recordServerIDs() } }
         #if os(iOS)
         pairing = PairingListener(model: self)
         pairing?.start()
         #endif
     }
 
-    /// Sessions saved before the server's id was kept learn it once, quietly, the next time the server answers.
-    private func recordServerID() async {
-        guard let client, client.session.serverID == nil, let info = try? await client.serverInfo(),
-              self.client?.session == client.session else { return }
-        var session = client.session
-        session.serverID = info.id
-        Keychain.session = session
-        self.client = JellyfinClient(session: session, urlSession: Self.urlSession)
-        downloads.connect(self.client)
+    /// Sessions saved before the server's id was kept learn it once, quietly, the next time each server answers.
+    private func recordServerIDs() async {
+        for session in sessions where session.serverID == nil {
+            let probe = JellyfinClient(session: session, urlSession: Self.urlSession)
+            guard let info = try? await probe.serverInfo(), let index = sessions.firstIndex(of: session) else { continue }
+            let wasActive = client?.session == session
+            sessions[index].serverID = info.id
+            Keychain.sessions = sessions
+            if wasActive { activate(sessions[index]) }
+        }
     }
 
     func signIn(to server: DiscoveredServer, username: String, password: String) async throws {
         signIn(try await JellyfinClient.login(to: server, username: username, password: password, device: Self.device))
     }
 
-    /// Takes over a session from either sign-in: password, or a Quick Connect code approved elsewhere.
+    /// Takes over a session from either sign-in: password, or a Quick Connect code approved elsewhere. Signing in
+    /// again to an account already here replaces its token; either way it becomes the one shown.
     func signIn(_ session: Session) {
-        Keychain.session = session
-        client = JellyfinClient(session: session, urlSession: Self.urlSession)
-        downloads.connect(client)
+        if let index = sessions.firstIndex(where: { $0.accountID == session.accountID }) {
+            sessions[index] = session
+        } else {
+            sessions.append(session)
+        }
+        Keychain.sessions = sessions
+        activate(session)
         recentServers = [session.server.absoluteString] + recentServers.filter { $0 != session.server.absoluteString }.prefix(4)
     }
+
+    /// Shows another signed-in account.
+    func switchTo(_ session: Session) {
+        guard sessions.contains(session), client?.session != session else { return }
+        player.stop()
+        activate(session)
+    }
+
+    private func activate(_ session: Session?) {
+        client = session.map { JellyfinClient(session: $0, urlSession: Self.urlSession) }
+        downloads.connect(client)
+        UserDefaults.standard.set(session?.accountID, forKey: Self.activeKey)
+    }
+
+    private static let activeKey = "activeAccount"
 
     /// Servers signed in to before, newest first, offered again on the login screen.
     var recentServers: [String] {
@@ -88,15 +114,17 @@ final class AppModel {
         set { UserDefaults.standard.set(newValue, forKey: "recentServers") }
     }
 
+    /// Signs out of the account shown, ending its token on the server, and shows the next one if there is one.
     func signOut() {
+        guard let old = client else { return }
         let reports = player.stop()
-        let old = client
         // The Stopped report needs the token, so the logout waits for it.
-        Task { _ = await reports?.value; await old?.logout() }
-        Keychain.session = nil
-        client = nil
-        downloads.connect(nil)
-        if let server = old?.session.server { ResponseCache.clear(server: server) }
+        Task { _ = await reports?.value; await old.logout() }
+        sessions.removeAll { $0 == old.session }
+        Keychain.sessions = sessions
+        // Another user on the same server still reads its cached answers.
+        if !sessions.contains(where: { $0.server == old.session.server }) { ResponseCache.clear(server: old.session.server) }
+        activate(sessions.first)
     }
 
     /// Sets a played or favorite flag on the server, then refreshes browse screens.
@@ -169,29 +197,47 @@ final class AppModel {
     }()
 }
 
-/// The signed-in session lives in the keychain because it carries the access token.
+extension Session {
+    /// One per server and user: the server's id once known, else its address.
+    var accountID: String { "\(serverID ?? server.absoluteString)|\(user.id)" }
+}
+
+/// The signed-in sessions live in the keychain because they carry access tokens; one item holds them all.
 enum Keychain {
-    private static var query: [String: Any] { [
+    private static func query(_ account: String) -> [String: Any] { [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "sh.dunkirk.imbue",
-        kSecAttrAccount as String: "session",
+        kSecAttrAccount as String: account,
     ] }
 
-    static var session: Session? {
+    static var sessions: [Session] {
         get {
-            var result: AnyObject?
-            var lookup = query
-            lookup[kSecReturnData as String] = true
-            guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-            return try? JSONDecoder().decode(Session.self, from: data)
+            if let data = read("sessions") { return (try? JSONDecoder().decode([Session].self, from: data)) ?? [] }
+            // Before several accounts, the one session had an item of its own.
+            return read("session").flatMap { try? JSONDecoder().decode(Session.self, from: $0) }.map { [$0] } ?? []
         }
         set {
-            SecItemDelete(query as CFDictionary)
-            guard let newValue, let data = try? JSONEncoder().encode(newValue) else { return }
-            var item = query
-            item[kSecValueData as String] = data
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            SecItemAdd(item as CFDictionary, nil)
+            guard let data = try? JSONEncoder().encode(newValue), write(data, to: "sessions") else { return }
+            SecItemDelete(query("session") as CFDictionary)
         }
+    }
+
+    private static func read(_ account: String) -> Data? {
+        var result: AnyObject?
+        var lookup = query(account)
+        lookup[kSecReturnData as String] = true
+        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
+    /// Updates in place, so the old item only goes once the new one is safely written.
+    private static func write(_ data: Data, to account: String) -> Bool {
+        let update = SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if update == errSecSuccess { return true }
+        guard update == errSecItemNotFound else { return false }
+        var item = query(account)
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 }
