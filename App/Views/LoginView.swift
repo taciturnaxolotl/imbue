@@ -15,85 +15,138 @@ struct LoginView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    VStack(spacing: 6) {
-                        ImbueMark().padding(.bottom, 8)
-                        Text("imbue").font(.largeTitle.bold())
-                        Text(server.map { "Sign in to \($0.info.serverName)" } ?? "Connect to your Jellyfin server")
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+            content
+                .onSubmit { Task { await submit() } }
+                .onChange(of: [address, username, password]) { error = nil }
+                .task {
+                    scanning = true
+                    for await server in ServerDiscovery.scan(device: AppModel.device) { found.append(server) }
+                    scanning = false
                 }
-                .listRowBackground(Color.clear)
+                .imbueScreen()
+        }
+    }
 
-                if let server {
-                    Section {
-                        LabeledContent(server.info.serverName, value: server.address.host() ?? "")
-                        Button("Change server") { withAnimation { self.server = nil; error = nil } }
-                    }
-                    Section {
-                        TextField("Username", text: $username)
-                            .textContentType(.username)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                        SecureField("Password", text: $password)
-                            .textContentType(.password)
-                    }
-                } else {
-                    Section {
-                        TextField("Server", text: $address, prompt: Text("jellyfin.local"))
-                            .textContentType(.URL)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                    } footer: {
-                        Text("Enter the address of your server")
-                    }
-                    ServerSuggestions(found: found, recent: model.recentServers, scanning: scanning) { picked in
-                        address = picked
-                        error = nil
-                        Task { await connect() }
-                    }
-                }
-
-                if let error {
-                    Section { Text(error).foregroundStyle(.red) }
-                }
-                Section {
-                    Button {
-                        Task { server == nil ? await connect() : await signIn() }
-                    } label: {
+    #if os(tvOS)
+    /// No Form on tvOS: fields there are their own focus platters, so a list row around one reads as a box in a box.
+    private var content: some View {
+        ScrollView {
+            VStack(spacing: 40) {
+                header
+                VStack(spacing: 24) {
+                    if let server {
                         HStack {
+                            Text(server.info.serverName).bold()
+                            Text(server.address.host() ?? "").foregroundStyle(.secondary)
                             Spacer()
-                            if busy { ProgressView().tint(Color.imbueInk) } else { Text(server == nil ? "Continue" : "Sign In").bold() }
-                            Spacer()
+                            Button("Change server", action: changeServer)
                         }
-                        .foregroundStyle(canSubmit ? Color.imbueInk : .secondary)
+                    }
+                    // A resting field is darker than this page; the buttons' platter shows where it is.
+                    fields.background(.fill.tertiary, in: .capsule)
+                    if let error { Text(error).foregroundStyle(.red) }
+                    Button { Task { await submit() } } label: {
+                        submitLabel.frame(maxWidth: .infinity)
                     }
                     .disabled(!canSubmit)
                 }
-                .listRowBackground(canSubmit ? Color.imbueCream : Color.imbueFill)
+                if server == nil { suggestions }
             }
-            #if os(iOS)
-            .scrollContentBackground(.hidden)
-            #endif
-            .onSubmit { Task { server == nil ? await connect() : await signIn() } }
-            .onChange(of: [address, username, password]) { error = nil }
-            .task {
-                scanning = true
-                for await server in ServerDiscovery.scan(device: AppModel.device) { found.append(server) }
-                scanning = false
-            }
-            .frame(maxWidth: Metrics.formWidth)
+            .frame(width: Metrics.formWidth)
+            .padding(.vertical, 60)
             .frame(maxWidth: .infinity)
-            .imbueScreen()
         }
+    }
+    #else
+    private var content: some View {
+        Form {
+            Section { header.padding(.vertical, 12) }
+                .listRowBackground(Color.clear)
+
+            if let server {
+                Section {
+                    LabeledContent(server.info.serverName, value: server.address.host() ?? "")
+                    Button("Change server", action: changeServer)
+                }
+                Section { fields }
+            } else {
+                Section { fields } footer: { Text("Enter the address of your server") }
+                suggestions
+            }
+
+            if let error {
+                Section { Text(error).foregroundStyle(.red) }
+            }
+            Section {
+                Button { Task { await submit() } } label: {
+                    submitLabel.frame(maxWidth: .infinity)
+                        .foregroundStyle(canSubmit ? Color.imbueInk : .secondary)
+                }
+                .disabled(!canSubmit)
+            }
+            .listRowBackground(canSubmit ? Color.imbueCream : Color.imbueFill)
+        }
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: Metrics.formWidth)
+        .frame(maxWidth: .infinity)
+    }
+    #endif
+
+    private var header: some View {
+        VStack(spacing: 6) {
+            ImbueMark().padding(.bottom, 8)
+            Text("imbue").font(.largeTitle.bold())
+            Text(server.map { "Sign in to \($0.info.serverName)" } ?? "Connect to your Jellyfin server")
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var fields: some View {
+        if server == nil {
+            TextField("Server", text: $address, prompt: Text("jellyfin.local"))
+                .textContentType(.URL)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                #endif
+        } else {
+            TextField("Username", text: $username)
+                .textContentType(.username)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            SecureField("Password", text: $password)
+                .textContentType(.password)
+        }
+    }
+
+    private var submitLabel: some View {
+        Group {
+            #if os(tvOS)
+            if busy { ProgressView() } else { Text(server == nil ? "Continue" : "Sign In") }
+            #else
+            if busy { ProgressView().tint(Color.imbueInk) } else { Text(server == nil ? "Continue" : "Sign In").bold() }
+            #endif
+        }
+    }
+
+    private var suggestions: some View {
+        ServerSuggestions(found: found, recent: model.recentServers, scanning: scanning) { picked in
+            address = picked
+            error = nil
+            Task { await connect() }
+        }
+    }
+
+    private func changeServer() {
+        withAnimation { server = nil; error = nil }
+    }
+
+    private func submit() async {
+        server == nil ? await connect() : await signIn()
     }
 
     /// A failed attempt stays disabled until the viewer changes what they typed.
@@ -136,25 +189,47 @@ private struct ServerSuggestions: View {
     var body: some View {
         let recentOnly = recent.filter { address in !found.contains { $0.address.absoluteString == address } }
         if scanning || !found.isEmpty || !recentOnly.isEmpty {
-            Section {
-                ForEach(found) { server in
-                    row(server.info.serverName, detail: "\(server.address.host() ?? "") · Jellyfin \(server.info.version)",
-                        address: server.address.absoluteString, symbol: "wifi")
-                }
-                ForEach(recentOnly, id: \.self) { address in
-                    row(URL(string: address)?.host() ?? address, detail: address, address: address, symbol: "clock.arrow.circlepath")
-                }
-            } header: {
-                HStack {
-                    Text("Servers")
-                    if scanning { ProgressView().controlSize(.mini) }
-                }
+            #if os(tvOS)
+            VStack(alignment: .leading, spacing: 20) {
+                header.font(.headline).foregroundStyle(.secondary)
+                rows(recentOnly)
             }
+            #else
+            Section { rows(recentOnly) } header: { header }
+            #endif
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Servers")
+            if scanning { ProgressView().controlSize(.mini) }
+        }
+    }
+
+    @ViewBuilder private func rows(_ recentOnly: [String]) -> some View {
+        ForEach(found) { server in
+            row(server.info.serverName, detail: "\(server.address.host() ?? "") · Jellyfin \(server.info.version)",
+                address: server.address.absoluteString, symbol: "wifi")
+        }
+        ForEach(recentOnly, id: \.self) { address in
+            row(URL(string: address)?.host() ?? address, detail: address, address: address, symbol: "clock.arrow.circlepath")
         }
     }
 
     private func row(_ title: String, detail: String, address: String, symbol: String) -> some View {
         Button { pick(address) } label: {
+            #if os(tvOS)
+            // Hierarchical styles, so the row's content flips dark with the white focus platter.
+            HStack(spacing: 24) {
+                Image(systemName: symbol).foregroundStyle(.secondary)
+                VStack(alignment: .leading) {
+                    Text(title)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            #else
             HStack {
                 Image(systemName: symbol).foregroundStyle(Color.imbueAccent).frame(width: 24)
                 VStack(alignment: .leading) {
@@ -164,6 +239,7 @@ private struct ServerSuggestions: View {
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
             }
+            #endif
         }
     }
 }

@@ -16,7 +16,16 @@ extension View {
     func imbueScreen() -> some View {
         background(Color.imbueBackground.ignoresSafeArea())
             .preferredColorScheme(.dark)
-            .tint(.imbueAccent)
+            .imbueTint()
+    }
+
+    /// iOS only: tvOS fills every resting button with the tint, and its labels with it too.
+    func imbueTint() -> some View {
+        #if os(tvOS)
+        self
+        #else
+        tint(.imbueAccent)
+        #endif
     }
 
     func cardButtonStyle() -> some View {

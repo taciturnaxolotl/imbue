@@ -39,7 +39,7 @@ private struct AppRoot: View {
         }
         .environment(\.playerZoom, playerZoom)
         .preferredColorScheme(.dark)
-        .tint(.imbueAccent)
+        .imbueTint()
         .background { PlayerHost(engine: model.player.engine).environment(\.playerZoom, playerZoom) }
         .alert("Can't play", isPresented: model.playbackErrorBinding) {
             Button("OK", role: .cancel) {}
