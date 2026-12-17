@@ -38,6 +38,8 @@ targets:
         PRODUCT_NAME: imbue
         TARGETED_DEVICE_FAMILY: "1,2,3"
         ASSETCATALOG_COMPILER_APPICON_NAME: imbue
+        # tvOS can't read imbue.icon; scripts/tv-brand-assets.py renders this from it
+        "ASSETCATALOG_COMPILER_APPICON_NAME[sdk=appletv*]": imbue-tv
         ENABLE_PREVIEWS: YES
         # LibDovi ships no x86_64 tvOS simulator slice
         "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
