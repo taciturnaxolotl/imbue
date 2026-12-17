@@ -12,11 +12,16 @@ struct DownloadSettingsSection: View {
         Section {
             Picker("Quality", selection: $downloads.settings.quality) {
                 ForEach(DownloadQuality.allCases) { quality in
-                    VStack(alignment: .leading) {
-                        Text(quality.title)
-                        Text(quality.summary).font(.caption).foregroundStyle(Color.imbueSecondary)
+                    // tvOS shows the chosen option's whole label as the row's value, so there it's the name alone.
+                    if Platform.isTV {
+                        Text(quality.title).tag(quality)
+                    } else {
+                        VStack(alignment: .leading) {
+                            Text(quality.title)
+                            Text(quality.summary).font(.caption).foregroundStyle(Color.imbueSecondary)
+                        }
+                        .tag(quality)
                     }
-                    .tag(quality)
                 }
             }
             .pickerStyle(.navigationLink)
@@ -37,9 +42,10 @@ struct DownloadSettingsSection: View {
             Text("A smaller quality fetches the original instead when that is no bigger. Automatic keeps a tenth of the device, and at least 5 GB, free. At the limit, watched downloads are removed to make room. Shows set to keep episodes downloaded hold this many unwatched ones.")
         }
         Section {
-            StorageBar()
+            // A TV row is taller than its text, so the bar gets room to sit inside it rather than on its edge.
+            StorageBar().padding(.vertical, Platform.isTV ? 14 : 0)
             NavigationLink("Manage Downloads", value: Shelf.downloads)
-            Button("Remove All Downloads", role: .destructive) { confirmingRemoval = true }
+            Button("Remove All Downloads", role: Platform.isTV ? nil : .destructive) { confirmingRemoval = true }
                 .disabled(downloads.downloads.isEmpty)
                 .confirmationDialog("Remove all downloads?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
                     Button("Remove All", role: .destructive) { downloads.removeAll() }
