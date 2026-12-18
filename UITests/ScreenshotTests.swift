@@ -50,7 +50,8 @@ final class ScreenshotTests: XCTestCase {
     private func open(_ title: String) {
         #if os(tvOS)
         focus(containing: title)
-        XCUIRemote.shared.press(.select)
+        guard focusedLabel.contains(title) else { return }
+        press(.select)
         #else
         // The poster, labelled exactly; a Continue Watching card's label runs on, and tapping its middle plays.
         let card = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
@@ -63,7 +64,11 @@ final class ScreenshotTests: XCTestCase {
 
     private func back() {
         #if os(tvOS)
-        XCUIRemote.shared.press(.menu)
+        // Never the Menu button: one press too many leaves imbue and the next ones land in another app.
+        // A relaunch returns to Home, signed in to the demo still.
+        app.terminate()
+        app.launch()
+        XCTAssert(app.staticTexts["Latest Movies"].waitForExistence(timeout: 60), "Home never loaded")
         #else
         app.navigationBars.buttons.element(boundBy: 0).tap()
         #endif
@@ -73,11 +78,13 @@ final class ScreenshotTests: XCTestCase {
     private func tab(_ name: String) {
         #if os(tvOS)
         // Up until the tab bar has focus, then across to the tab.
-        for _ in 0..<12 where !focused.label.contains("Home") && !focused.label.contains("Search") && !focused.label.contains("Settings") {
-            XCUIRemote.shared.press(.up)
+        for _ in 0..<12 where !focusedLabel.contains("Home") && !focusedLabel.contains("Search") && !focusedLabel.contains("Settings") {
+            press(.up)
         }
         focusAlong(containing: name, direction: .right)
-        XCUIRemote.shared.press(.select)
+        // Select only what was asked for, so a lost focus never opens something else.
+        guard focusedLabel.contains(name) else { return XCTFail("couldn't focus the \(name) tab") }
+        press(.select)
         #else
         // iPad draws the tabs along the top rather than in a tab bar.
         let bar = app.tabBars.buttons[name]
@@ -86,18 +93,29 @@ final class ScreenshotTests: XCTestCase {
     }
 
     #if os(tvOS)
-    private var focused: XCUIElement {
-        app.descendants(matching: .any).element(matching: NSPredicate(format: "hasFocus == true"))
+    /// A remote press, only while imbue is in front; anything else stops the test before it can touch other apps.
+    private func press(_ button: XCUIRemote.Button) {
+        guard app.state == .runningForeground else {
+            XCTFail("imbue isn't in front; stopping rather than pressing \(button.rawValue) in another app")
+            return
+        }
+        XCUIRemote.shared.press(button)
+    }
+
+    /// The focused element's label, or nothing while focus is between elements, as during a transition.
+    private var focusedLabel: String {
+        let element = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        return element.exists ? element.label : ""
     }
 
     /// Down through the rows, along each, until something with `title` in its label has focus.
     private func focus(containing title: String) {
         for _ in 0..<10 {
-            if focused.label.contains(title) { return }
-            XCUIRemote.shared.press(.down)
-            if focused.label.contains(title) { return }
+            if focusedLabel.contains(title) { return }
+            press(.down)
+            if focusedLabel.contains(title) { return }
             if focusAlong(containing: title, direction: .right, steps: 12) { return }
-            for _ in 0..<12 { XCUIRemote.shared.press(.left) }
+            for _ in 0..<12 { press(.left) }
         }
         XCTFail("couldn't focus \(title)")
     }
@@ -105,10 +123,10 @@ final class ScreenshotTests: XCTestCase {
     @discardableResult
     private func focusAlong(containing title: String, direction: XCUIRemote.Button, steps: Int = 6) -> Bool {
         for _ in 0..<steps {
-            if focused.label.contains(title) { return true }
-            XCUIRemote.shared.press(direction)
+            if focusedLabel.contains(title) { return true }
+            press(direction)
         }
-        return focused.label.contains(title)
+        return focusedLabel.contains(title)
     }
     #endif
 }
