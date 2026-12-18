@@ -71,3 +71,23 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
+  # Drives the app through its main screens on Jellyfin's demo server for App Store screenshots.
+  ImbueUITests:
+    type: bundle.ui-testing
+    supportedDestinations: [iOS, tvOS]
+    sources: [UITests]
+    dependencies:
+      - target: Imbue
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sh.dunkirk.imbue.uitests
+        TARGETED_DEVICE_FAMILY: "1,2,3"
+        GENERATE_INFOPLIST_FILE: YES
+        "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
+schemes:
+  Imbue:
+    build:
+      targets:
+        Imbue: all
+    test:
+      targets: [ImbueUITests]

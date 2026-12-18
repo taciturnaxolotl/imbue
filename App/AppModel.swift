@@ -64,7 +64,7 @@ final class AppModel {
         }
         sessions = Keychain.sessions
         clients = Self.clients(for: sessions, reusing: [])
-        let active = UserDefaults.standard.string(forKey: Self.activeKey)
+        let active = Screenshots.defaults.string(forKey: Self.activeKey)
         client = (sessions.first { $0.accountID == active } ?? sessions.first).flatMap { session in clients.first { $0.session == session } }
         // didSet doesn't run for assignments in init.
         connectivity.server = client?.session.server
@@ -76,6 +76,11 @@ final class AppModel {
         }
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
         if sessions.contains(where: { $0.serverID == nil }) { Task { await recordServerIDs() } } else { adoptLegacyLayout() }
+        // A screenshot run signs in to Jellyfin's demo on its own accounts, and shares nothing with other devices.
+        if Screenshots.enabled {
+            if sessions.isEmpty { Task { try? await signIn(to: ServerDiscovery.find(Screenshots.server, device: Self.device), username: "demo", password: "") } }
+            return
+        }
         #if os(iOS)
         pairing = PairingListener(model: self)
         pairing?.start()
@@ -116,8 +121,8 @@ final class AppModel {
 
     /// Address (host:port) to server id, kept on this device.
     private var knownServers: [String: String] {
-        get { UserDefaults.standard.dictionary(forKey: "knownServers") as? [String: String] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "knownServers") }
+        get { Screenshots.defaults.dictionary(forKey: "knownServers") as? [String: String] ?? [:] }
+        set { Screenshots.defaults.set(newValue, forKey: "knownServers") }
     }
 
     private static func addressKey(_ url: URL) -> String {
@@ -184,7 +189,7 @@ final class AppModel {
     private func activate(_ session: Session?) {
         client = session.flatMap { session in clients.first { $0.session == session } }
         downloads.connect(clients, active: client)
-        UserDefaults.standard.set(session?.accountID, forKey: Self.activeKey)
+        Screenshots.defaults.set(session?.accountID, forKey: Self.activeKey)
     }
 
     /// Runs `fetch` against the shown account and every other signed-in server, shown first. Only the shown
@@ -229,9 +234,9 @@ final class AppModel {
 
     /// Servers signed in to before, newest first, offered again on the login screen.
     var recentServers: [String] {
-        get { UserDefaults.standard.stringArray(forKey: "recentServers") ?? [] }
+        get { Screenshots.defaults.stringArray(forKey: "recentServers") ?? [] }
         set {
-            UserDefaults.standard.set(newValue, forKey: "recentServers")
+            Screenshots.defaults.set(newValue, forKey: "recentServers")
             cloud?.push()
         }
     }
@@ -328,7 +333,7 @@ extension Session {
 enum Keychain {
     private static func query(_ account: String) -> [String: Any] { [
         kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "sh.dunkirk.imbue",
+        kSecAttrService as String: Screenshots.enabled ? "sh.dunkirk.imbue.screenshots" : "sh.dunkirk.imbue",
         kSecAttrAccount as String: account,
     ] }
 
@@ -362,4 +367,17 @@ enum Keychain {
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
+}
+
+/// App Store screenshots: launched with `-screenshots` by the UI tests, the app keeps its own accounts and
+/// defaults apart from the real ones and signs in to Jellyfin's public demo, whose films are public domain or
+/// Creative Commons. Debug builds only.
+enum Screenshots {
+    #if DEBUG
+    static let enabled = ProcessInfo.processInfo.arguments.contains("-screenshots")
+    #else
+    static let enabled = false
+    #endif
+    static let server = "https://demo.jellyfin.org/stable"
+    nonisolated(unsafe) static let defaults = enabled ? UserDefaults(suiteName: "sh.dunkirk.imbue.screenshots")! : .standard
 }
