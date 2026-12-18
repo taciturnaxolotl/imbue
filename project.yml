@@ -36,6 +36,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: sh.dunkirk.imbue
         PRODUCT_NAME: imbue
+        # Mirrors of the Info.plist values, which Xcode's General tab reads from build settings.
+        INFOPLIST_KEY_CFBundleDisplayName: imbue
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
         TARGETED_DEVICE_FAMILY: "1,2,3"
         ASSETCATALOG_COMPILER_APPICON_NAME: imbue
         # tvOS can't read imbue.icon; scripts/tv-brand-assets.py renders this from it
@@ -52,6 +55,7 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: imbue
+        LSApplicationCategoryType: public.app-category.entertainment
         # Only standard HTTPS, which is exempt, so uploads skip the export compliance question.
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
