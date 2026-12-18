@@ -8,7 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
+    # Matches the version in App Store Connect.
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "2"
     DEVELOPMENT_TEAM: M67B42LX8D
     CODE_SIGN_STYLE: Automatic
@@ -55,6 +56,9 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: imbue
+        # From the build settings above, or xcodegen writes 1.0 (1) into the plist for good.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.entertainment
         # Only standard HTTPS, which is exempt, so uploads skip the export compliance question.
         ITSAppUsesNonExemptEncryption: false
