@@ -174,7 +174,7 @@ public struct JellyfinClient: Sendable {
     }
 
     public func item(_ id: Item.ID) async throws -> Item {
-        try await get("Items/\(id)")
+        try await get("Items/\(id)", fields: Self.itemFields + ",MediaSources")
     }
 
     /// The series' seasons in order, except Specials, which Jellyfin lists first, go last.

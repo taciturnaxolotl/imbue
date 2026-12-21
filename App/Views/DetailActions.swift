@@ -28,9 +28,17 @@ struct PlayButton: View {
     let item: Item
     let label: String
 
+    private var playSymbol: String {
+        #if os(iOS)
+        model.remote.canPlayRemotely(item) ? "play.tv.fill" : "play.fill"
+        #else
+        "play.fill"
+        #endif
+    }
+
     var body: some View {
         Button { model.play(item, source: "detail-\(item.id)") } label: {
-            Label(label, systemImage: "play.fill")
+            Label(label, systemImage: playSymbol)
                 .font(.headline)
                 .foregroundStyle(Color.imbueInk)
                 .frame(maxWidth: .infinity)

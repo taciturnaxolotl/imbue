@@ -2,21 +2,32 @@
 import AVKit
 import SwiftUI
 
-/// The system's AirPlay picker, drawn as one of our round controls; on the AVPlayer routes the receiver takes the stream, on the software route only the sound.
-struct AirPlayButton: UIViewRepresentable {
+/// The system's AirPlay picker drawn with the same SF Symbol and vertical alignment as the other chrome icons,
+/// with the invisible `AVRoutePickerView` underneath handling the tap and presenting the system route sheet.
+struct AirPlayButton: View {
+    var body: some View {
+        ZStack {
+            RoutePickerRepresentable()
+                .opacity(0.02)
+            ChromeIcon("airplayvideo")
+                .allowsHitTesting(false)
+        }
+        .frame(width: PlayerMetrics.bar.diameter, height: PlayerMetrics.bar.diameter)
+        .accessibilityLabel("AirPlay")
+    }
+}
+
+private struct RoutePickerRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> RoutePicker { RoutePicker() }
     func updateUIView(_ picker: RoutePicker, context: Context) {}
 }
 
-/// Fills its frame, so the whole circle opens the picker, and leaves the pointer to the SwiftUI circle around it
-/// instead of its own square highlight.
+/// Fills its frame so the whole circle opens the system picker, without its own pointer highlight.
 final class RoutePicker: AVRoutePickerView {
-    private static let glyph = UIImage.SymbolConfiguration(pointSize: PlayerMetrics.bar.glyph, weight: .semibold)
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         prioritizesVideoDevices = true
-        tintColor = .white
+        tintColor = .clear
         backgroundColor = .clear
     }
 
@@ -28,9 +39,6 @@ final class RoutePicker: AVRoutePickerView {
         for button in Self.buttons(in: self) {
             if button.superview === self { button.frame = bounds }
             button.isPointerInteractionEnabled = false
-            if button.preferredSymbolConfigurationForImage(in: .normal) != Self.glyph {
-                button.setPreferredSymbolConfiguration(Self.glyph, forImageIn: .normal)
-            }
         }
     }
 

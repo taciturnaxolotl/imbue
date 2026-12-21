@@ -22,7 +22,7 @@ struct PlayerChrome: View {
             #endif
             VStack(spacing: PlayerMetrics.edge) {
                 #if os(iOS)
-                TopControls(close: close).shown(visible)
+                TopControls(opened: holdOpen, close: close).shown(visible)
                 #endif
                 Spacer()
                 SkipSegmentButton().frame(maxWidth: .infinity, alignment: .trailing)

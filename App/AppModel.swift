@@ -33,6 +33,7 @@ final class AppModel {
     let player: Player
     let downloads = Downloads()
     let connectivity = Connectivity()
+    let remote = RemoteControl()
     var settings = PlayerSettings.load() {
         didSet {
             settings.save()
@@ -73,6 +74,16 @@ final class AppModel {
         connectivity.onReconnect = { [weak self] in
             self?.libraryRevision += 1
             self?.downloads.refresh()
+            if !Screenshots.enabled { self?.remote.connect(self?.client) }
+        }
+        remote.onPlay = { [weak self] item, start in
+            self?.playLocal(item, from: start)
+        }
+        remote.onPlaystate = { [weak self] command, seekPosition in
+            self?.handleRemotePlaystate(command, seekPosition: seekPosition)
+        }
+        remote.onGeneralCommand = { [weak self] command in
+            self?.handleRemoteGeneralCommand(command)
         }
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
         if sessions.contains(where: { $0.serverID == nil }) { Task { await recordServerIDs() } } else { adoptLegacyLayout() }
@@ -87,6 +98,7 @@ final class AppModel {
         #endif
         cloud = CloudSync(model: self)
         cloudAccountsChanged()
+        remote.connect(client)
     }
 
     /// Another device signed in or out somewhere, or this one did.
@@ -190,6 +202,7 @@ final class AppModel {
         client = session.flatMap { session in clients.first { $0.session == session } }
         downloads.connect(clients, active: client)
         Screenshots.defaults.set(session?.accountID, forKey: Self.activeKey)
+        if !Screenshots.enabled { remote.connect(client) }
     }
 
     /// Runs `fetch` against the shown account and every other signed-in server, shown first. Only the shown
@@ -283,15 +296,64 @@ final class AppModel {
     /// The `playSource` id playback was started from, for the player to zoom out of.
     private(set) var playSource: String?
 
-    /// Starts an item, replacing whatever plays: its download if there is one, else from the server.
+    /// Starts an item: on the targeted remote device if one is selected on iOS, otherwise locally.
     /// `from` overrides the item's resume point; pass 0 to start over.
     func play(_ item: Item, from start: TimeInterval? = nil, source: String? = nil) {
+        #if os(iOS)
+        if let target = remote.targetSession, remote.canPlayRemotely(item) {
+            remote.play(item, from: start, on: target)
+            return
+        }
+        #endif
+        playLocal(item, from: start, source: source)
+    }
+
+    /// Plays an item on this device, replacing whatever plays: its download if there is one, else from the server.
+    func playLocal(_ item: Item, from start: TimeInterval? = nil, source: String? = nil) {
         guard let client = client(for: item) else { return }
         playSource = source
         if let plan = downloads.localPlayback(for: item, from: start) {
             player.play(plan, client: client, settings: settings)
         } else {
             player.play(item, from: start, client: client, settings: settings)
+        }
+    }
+
+    private func handleRemotePlaystate(_ command: PlaystateCommand, seekPosition: TimeInterval?) {
+        guard player.isActive else { return }
+        switch command {
+        case .stop:
+            player.stop()
+        case .pause:
+            if player.engine.state == .playing { player.engine.togglePlayPause() }
+        case .unpause:
+            if player.engine.state == .paused { player.engine.togglePlayPause() }
+        case .playPause:
+            player.engine.togglePlayPause()
+        case .seek:
+            if let seekPosition { Task { await player.seek(to: seekPosition) } }
+        case .rewind:
+            player.skip(by: -10)
+        case .fastForward:
+            player.skip(by: 30)
+        case .nextTrack, .previousTrack:
+            break
+        }
+    }
+
+    private func handleRemoteGeneralCommand(_ command: RemoteGeneralCommand) {
+        guard let plan = player.plan else { return }
+        switch command {
+        case .setAudioStreamIndex(let index):
+            if let stream = plan.mediaSource.streams(.audio).first(where: { $0.index == index }) {
+                player.select(audio: stream)
+            }
+        case .setSubtitleStreamIndex(let index):
+            if index < 0 {
+                player.select(subtitle: nil)
+            } else if let stream = plan.subtitles.first(where: { $0.index == index }) {
+                player.select(subtitle: stream)
+            }
         }
     }
 

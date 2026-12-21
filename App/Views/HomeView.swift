@@ -26,6 +26,7 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if model.isOffline { OfflineLabel() }
+                    RemoteTargetButton()
                     RefreshButton()
                     Button("Edit Home", systemImage: "slider.horizontal.3") { editing = true }
                 }

@@ -3,12 +3,18 @@ import AetherEngine
 import PlayerKit
 import SwiftUI
 
-/// Close and Picture in Picture leading, AirPlay trailing, each on glass.
+/// Close and Picture in Picture leading, optional Send to TV + AirPlay trailing, each on glass.
 struct TopControls: View {
+    @Environment(AppModel.self) private var model
     @Environment(PictureInPicture.self) private var pip
+    let opened: () -> Void
     let close: () -> Void
 
     var body: some View {
+        let remote = model.remote
+        let currentItem = model.player.item
+        let canHandOff = !remote.sessions.isEmpty && currentItem.map(remote.isOnActiveServer) == true
+
         HStack {
             HStack(spacing: PlayerMetrics.clusterSpacing) {
                 Button(action: close) { ChromeIcon("xmark") }
@@ -21,10 +27,31 @@ struct TopControls: View {
             }
             .chromeGlass(in: .capsule)
             Spacer()
-            AirPlayButton()
-                .frame(width: PlayerMetrics.bar.diameter, height: PlayerMetrics.bar.diameter)
-                .chromeHover()
-                .chromeGlass(in: .circle)
+            HStack(spacing: PlayerMetrics.clusterSpacing) {
+                if canHandOff, let item = currentItem {
+                    Menu {
+                        Section("Send to") {
+                            ForEach(remote.sessions) { session in
+                                Button(session.displayName, systemImage: "tv") {
+                                    let position = model.player.position
+                                    remote.selectTarget(session)
+                                    remote.play(item, from: position, on: session)
+                                    model.stopPlayback()
+                                }
+                            }
+                        }
+                    } label: {
+                        ChromeIcon("tv")
+                    }
+                    .chromeHover()
+                    .accessibilityLabel("Send to TV")
+                    .simultaneousGesture(TapGesture().onEnded(opened))
+                }
+                AirPlayButton()
+                    .frame(width: PlayerMetrics.bar.diameter, height: PlayerMetrics.bar.diameter)
+                    .chromeHover()
+            }
+            .chromeGlass(in: .capsule)
         }
         .buttonStyle(.plain)
     }

@@ -57,7 +57,18 @@ private struct AppRoot: View {
         }
         #endif
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active && model.isOffline { Task { await model.connectivity.check() } }
+            switch phase {
+            case .active:
+                if model.isOffline { Task { await model.connectivity.check() } }
+                if !Screenshots.enabled {
+                    model.remote.connect(model.client)
+                    model.remote.refresh()
+                }
+            case .background:
+                model.remote.disconnect()
+            default:
+                break
+            }
         }
     }
 }
@@ -80,7 +91,33 @@ private extension AppRoot {
 #endif
 
 struct RootTabs: View {
+    @Environment(AppModel.self) private var model
+    #if os(iOS)
+    @State private var remoteSheetSessionID: String?
+    #endif
+
     var body: some View {
+        #if os(iOS)
+        let activeSession = model.player.isActive ? nil : model.remote.barSession
+        tabs
+            .remoteBottomAccessory(session: activeSession) { session in
+                remoteSheetSessionID = session.id
+            }
+            .sheet(isPresented: Binding(get: { remoteSheetSessionID != nil },
+                                        set: { if !$0 { remoteSheetSessionID = nil } })) {
+                if let id = remoteSheetSessionID {
+                    RemoteSheet(initialSessionID: id)
+                        .presentationDetents([.fraction(0.68), .large])
+                        .presentationDragIndicator(.visible)
+                        .presentationBackground(.ultraThinMaterial)
+                }
+            }
+        #else
+        tabs
+        #endif
+    }
+
+    private var tabs: some View {
         TabView {
             Tab("Home", systemImage: "house") { NavigationStack { HomeView() } }
             Tab("Search", systemImage: "magnifyingglass") { NavigationStack { SearchView() } }
@@ -88,3 +125,35 @@ struct RootTabs: View {
         }
     }
 }
+
+#if os(iOS)
+private extension View {
+    @ViewBuilder
+    func remoteBottomAccessory(session: RemoteSession?, onOpen: @escaping (RemoteSession) -> Void) -> some View {
+        if #available(iOS 26.1, *) {
+            tabViewBottomAccessory(isEnabled: session != nil) {
+                if let session {
+                    RemoteAccessory(session: session) { onOpen(session) }
+                }
+            }
+        } else if #available(iOS 26, *) {
+            if let session {
+                tabViewBottomAccessory {
+                    RemoteAccessory(session: session) { onOpen(session) }
+                }
+            } else {
+                self
+            }
+        } else {
+            overlay(alignment: .bottom) {
+                if let session {
+                    RemoteAccessory(session: session) { onOpen(session) }
+                        .background(.ultraThinMaterial, in: .capsule)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 60)
+                }
+            }
+        }
+    }
+}
+#endif

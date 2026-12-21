@@ -18,6 +18,9 @@ struct SearchView: View {
         }
         #if os(iOS)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Titles, plots, genres, years")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { RemoteTargetButton() }
+        }
         #else
         .searchable(text: $query, prompt: "Titles, plots, genres, years")
         #endif
