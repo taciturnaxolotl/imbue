@@ -120,9 +120,12 @@ public final class Player {
 
         #if canImport(UIKit)
         // A paused video the background policy released comes back paused, ready to play, rather than
-        // leaving AVKit on an item the engine no longer feeds.
-        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
-            .sink { [weak self] _ in self?.restoreAfterBackground() }
+        // leaving AVKit on an item the engine no longer feeds. Runs on didBecomeActive (after AetherEngine's
+        // own observer clears isBackgrounded) so the restore isn't torn back down as a background load.
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.restoreAfterBackground() }
+            }
             .store(in: &subscriptions)
         #endif
 

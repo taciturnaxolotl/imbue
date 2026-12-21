@@ -83,6 +83,11 @@ struct SystemPlayer: UIViewControllerRepresentable {
             appliesPreferredDisplayCriteriaAutomatically = false
             track { $0.contextualActions = $0.skipActions() }
             track { $0.transportBarCustomMenuItems = $0.trackMenus() }
+            track { controller in
+                if !controller.model.player.isActive, controller.presentingViewController != nil {
+                    controller.leave()
+                }
+            }
             #endif
             engine.$currentAVPlayer.sink { [weak self] player in
                 self?.player = player
@@ -112,7 +117,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
         /// Off screen without ending playback: playback is over already, or moved to the software route.
         func leave() {
             leaving = true
-            dismiss(animated: false)
+            (presentingViewController ?? self).dismiss(animated: true)
         }
 
         override func viewDidDisappear(_ animated: Bool) {
@@ -188,31 +193,18 @@ struct SystemPlayer: UIViewControllerRepresentable {
     }
 }
 
-/// A spinner over the picture until the first frame is up, since a load can take a while on a slow link.
-/// It covers the wait before AVKit has a player, and steps aside while AVKit shows its own.
+/// A spinner over the picture until AVKit has a player to take over, since negotiating and probing
+/// can take a moment on a slow link. Steps aside as soon as `currentAVPlayer` exists so AVKit's own
+/// loading indicator never stacks with ours.
 private struct LoadingCover: View {
     @ObservedObject var engine: AetherEngine
-    @State private var systemSpinner = false
 
     var body: some View {
         Group {
-            if !engine.hasFirstFrameReadyForDisplay && !systemSpinner {
+            if engine.currentAVPlayer == nil && !engine.hasFirstFrameReadyForDisplay {
                 ProgressView().controlSize(.large).tint(.white)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onReceive(waiting) { systemSpinner = $0 }
-    }
-
-    private var waiting: AnyPublisher<Bool, Never> {
-        engine.$currentAVPlayer
-            .map { player in
-                player?.publisher(for: \.timeControlStatus).map { $0 == .waitingToPlayAtSpecifiedRate }.eraseToAnyPublisher()
-                    ?? Just(false).eraseToAnyPublisher()
-            }
-            .switchToLatest()
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .eraseToAnyPublisher()
     }
 }
