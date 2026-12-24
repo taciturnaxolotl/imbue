@@ -80,10 +80,10 @@ final class AppModel {
             self?.playLocal(item, from: start)
         }
         remote.onPlaystate = { [weak self] command, seekPosition in
-            self?.handleRemotePlaystate(command, seekPosition: seekPosition)
+            self?.player.handle(command, seekPosition: seekPosition)
         }
         remote.onGeneralCommand = { [weak self] command in
-            self?.handleRemoteGeneralCommand(command)
+            self?.player.handle(command)
         }
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
         if sessions.contains(where: { $0.serverID == nil }) { Task { await recordServerIDs() } } else { adoptLegacyLayout() }
@@ -316,44 +316,6 @@ final class AppModel {
             player.play(plan, client: client, settings: settings)
         } else {
             player.play(item, from: start, client: client, settings: settings)
-        }
-    }
-
-    private func handleRemotePlaystate(_ command: PlaystateCommand, seekPosition: TimeInterval?) {
-        guard player.isActive else { return }
-        switch command {
-        case .stop:
-            player.stop()
-        case .pause:
-            if player.engine.state == .playing { player.engine.togglePlayPause() }
-        case .unpause:
-            if player.engine.state == .paused { player.engine.togglePlayPause() }
-        case .playPause:
-            player.engine.togglePlayPause()
-        case .seek:
-            if let seekPosition { Task { await player.seek(to: seekPosition) } }
-        case .rewind:
-            player.skip(by: -10)
-        case .fastForward:
-            player.skip(by: 30)
-        case .nextTrack, .previousTrack:
-            break
-        }
-    }
-
-    private func handleRemoteGeneralCommand(_ command: RemoteGeneralCommand) {
-        guard let plan = player.plan else { return }
-        switch command {
-        case .setAudioStreamIndex(let index):
-            if let stream = plan.mediaSource.streams(.audio).first(where: { $0.index == index }) {
-                player.select(audio: stream)
-            }
-        case .setSubtitleStreamIndex(let index):
-            if index < 0 {
-                player.select(subtitle: nil)
-            } else if let stream = plan.subtitles.first(where: { $0.index == index }) {
-                player.select(subtitle: stream)
-            }
         }
     }
 
