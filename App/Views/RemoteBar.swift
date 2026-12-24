@@ -340,55 +340,20 @@ struct RemoteSheet: View {
     }
 }
 
-/// Apple Music / AVKit style capsule scrubber: thin track that thickens while dragged and seeks on release.
+/// The player's scrub bar for a remote session, which seeks on release.
 private struct RemoteScrubber: View {
     @Environment(AppModel.self) private var model
     let session: RemoteSession
-    @State private var drag: (start: Double, target: Double)?
-    @State private var width: CGFloat = 1
+    @State private var scrubbed: Double?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: session.isPaused ? 60 : 1)) { context in
             let duration = max(session.duration, 1)
             let live = model.remote.estimatedPosition(for: session, at: context.date)
-            let shown = drag?.target ?? live
-            let fraction = min(max(shown / duration, 0), 1)
-
             VStack(spacing: 6) {
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.22))
-                        Capsule().fill(.white).frame(width: geometry.size.width * fraction)
-                    }
-                    .frame(height: drag != nil ? 10 : 5)
-                    .frame(maxHeight: .infinity)
-                }
-                .frame(height: 28)
-                .contentShape(.rect)
-                .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = max($0, 1) }
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { change in
-                            guard session.canSeek, session.duration > 0 else { return }
-                            let start = drag?.start ?? live
-                            let target = min(max(start + change.translation.width / width * duration, 0), duration)
-                            drag = (start, target)
-                        }
-                        .onEnded { _ in
-                            defer { drag = nil }
-                            guard let drag, drag.target != drag.start else { return }
-                            model.remote.seek(to: drag.target, on: session)
-                        }
-                )
-                .animation(.spring(duration: 0.25), value: drag == nil)
-
-                HStack {
-                    Text(formatClock(shown, padsHours: false))
-                    Spacer()
-                    Text("-" + formatClock(max(0, duration - shown), padsHours: false))
-                }
-                .font(.caption.monospacedDigit().weight(.medium))
-                .foregroundStyle(.secondary)
+                ScrubBar(value: live / duration, scrubbed: $scrubbed, released: { model.remote.seek(to: $0 * duration, on: session) })
+                    .allowsHitTesting(session.canSeek && session.duration > 0)
+                ScrubTimes(position: scrubbed.map { $0 * duration } ?? live, duration: duration).foregroundStyle(.secondary)
             }
         }
     }

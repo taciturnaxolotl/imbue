@@ -3,57 +3,62 @@ import AetherEngine
 import PlayerKit
 import SwiftUI
 
-/// Close and Picture in Picture leading, optional Send to TV + AirPlay trailing, each on glass.
+/// Laid out as Apple's player: close on its own, then Picture in Picture, AirPlay and Send to TV together, volume trailing.
 struct TopControls: View {
-    @Environment(AppModel.self) private var model
     @Environment(PictureInPicture.self) private var pip
     let opened: () -> Void
+    let poke: () -> Void
     let close: () -> Void
 
     var body: some View {
-        let remote = model.remote
-        let currentItem = model.player.item
-        let canHandOff = !remote.sessions.isEmpty && currentItem.map(remote.isOnActiveServer) == true
-
-        HStack {
+        HStack(spacing: PlayerMetrics.groupSpacing) {
+            Button(action: close) { ChromeIcon("xmark") }
+                .chromeHover()
+                .chromeGlass(in: .circle)
+                .accessibilityLabel("Close")
             HStack(spacing: PlayerMetrics.clusterSpacing) {
-                Button(action: close) { ChromeIcon("xmark") }
-                    .chromeHover()
-                    .accessibilityLabel("Close")
                 Button(action: pip.toggle) { ChromeIcon("pip.enter") }
                     .chromeHover()
                     .disabled(!pip.isAvailable)
                     .accessibilityLabel("Picture in Picture")
-            }
-            .chromeGlass(in: .capsule)
-            Spacer()
-            HStack(spacing: PlayerMetrics.clusterSpacing) {
-                if canHandOff, let item = currentItem {
-                    Menu {
-                        Section("Send to") {
-                            ForEach(remote.sessions) { session in
-                                Button(session.displayName, systemImage: "tv") {
-                                    let position = model.player.position
-                                    remote.selectTarget(session)
-                                    remote.play(item, from: position, on: session)
-                                    model.stopPlayback()
-                                }
-                            }
-                        }
-                    } label: {
-                        ChromeIcon("tv")
-                    }
-                    .chromeHover()
-                    .accessibilityLabel("Send to TV")
-                    .simultaneousGesture(TapGesture().onEnded(opened))
-                }
                 AirPlayButton()
-                    .frame(width: PlayerMetrics.bar.diameter, height: PlayerMetrics.bar.diameter)
                     .chromeHover()
+                SendToTVButton(opened: opened)
             }
             .chromeGlass(in: .capsule)
+            Spacer(minLength: 0)
+            VolumeControl(poke: poke)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Hands what's playing to another device on its server, where it left off here; nothing when there is none.
+private struct SendToTVButton: View {
+    @Environment(AppModel.self) private var model
+    let opened: () -> Void
+
+    var body: some View {
+        let remote = model.remote
+        if let item = model.player.item, !remote.sessions.isEmpty, remote.isOnActiveServer(item) {
+            Menu {
+                Section("Send to") {
+                    ForEach(remote.sessions) { session in
+                        Button(session.displayName, systemImage: "tv") {
+                            let position = model.player.position
+                            remote.selectTarget(session)
+                            remote.play(item, from: position, on: session)
+                            model.stopPlayback()
+                        }
+                    }
+                }
+            } label: {
+                ChromeIcon("tv")
+            }
+            .chromeHover()
+            .accessibilityLabel("Send to TV")
+            .simultaneousGesture(TapGesture().onEnded(opened))
+        }
     }
 }
 

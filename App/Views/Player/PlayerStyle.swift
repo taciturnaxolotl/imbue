@@ -23,6 +23,8 @@ enum PlayerMetrics {
     static let transportSpacing: CGFloat = 40
     static let edge: CGFloat = 16
     static let clusterSpacing: CGFloat = 0
+    static let groupSpacing: CGFloat = 12
+    static let volumeWidth: CGFloat = 134
     static let trackHeight: CGFloat = 5
     static let scrubbingTrackHeight: CGFloat = 12
     static let trackHitHeight: CGFloat = 32
@@ -55,16 +57,19 @@ extension View {
 struct ChromeIcon: View {
     let symbol: String
     let size: PlayerMetrics.Control
+    /// How much of a variable symbol to fill, such as a speaker's waves.
+    let value: Double?
 
-    init(_ symbol: String, size: PlayerMetrics.Control = PlayerMetrics.bar) {
+    init(_ symbol: String, size: PlayerMetrics.Control = PlayerMetrics.bar, value: Double? = nil) {
         self.symbol = symbol
         self.size = size
+        self.value = value
     }
 
     var body: some View {
-        Image(systemName: symbol)
+        Image(systemName: symbol, variableValue: value)
             .font(.system(size: size.glyph, weight: .semibold))
-            .contentTransition(.symbolEffect(.replace))
+            .contentTransition(value == nil ? .symbolEffect(.replace) : .identity)
             .frame(width: size.diameter, height: size.diameter)
             .contentShape(.circle)
     }

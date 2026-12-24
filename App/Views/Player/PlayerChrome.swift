@@ -22,7 +22,7 @@ struct PlayerChrome: View {
             #endif
             VStack(spacing: PlayerMetrics.edge) {
                 #if os(iOS)
-                TopControls(opened: holdOpen, close: close).shown(visible)
+                TopControls(opened: holdOpen, poke: poke, close: close).shown(visible)
                 #endif
                 Spacer()
                 if engine.isLoadingSubtitles { SubtitlesLoading() }
