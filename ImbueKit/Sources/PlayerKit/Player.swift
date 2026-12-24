@@ -6,12 +6,13 @@ import ServerKit
 import UIKit
 #endif
 
-/// How a reported session ended.
+/// A session as it ends, before the server has heard of it.
 public struct EndedSession: Sendable {
     public let item: Item
+    public let client: JellyfinClient
     public let position: TimeInterval
-    /// Whether the server got the stop report; false when it was unreachable.
-    public let reported: Bool
+    /// Finishes once the last report is sent: whether the server got it, false when it was unreachable.
+    public let reported: Task<Bool, Never>
 }
 
 /// The app's one engine, and the bridge between Jellyfin and it: negotiates a plan, picks load options,
@@ -48,7 +49,6 @@ public final class Player {
     public private(set) var error: String?
     /// The skippable segment under the playhead, if any.
     public private(set) var skippableSegment: MediaSegment?
-    /// Called once a session that ended has sent its last report, so watch state can be refetched, or kept for later when offline.
     @ObservationIgnored public var onSessionEnded: (@MainActor (EndedSession) -> Void)?
     /// Takes the place of stopping when an item whose credits were skipped reaches its end.
     @ObservationIgnored public var onCreditsSkipped: (@MainActor () -> Void)?
@@ -344,17 +344,14 @@ public final class Player {
         }
     }
 
-    /// Ends the reported session, if one is running, and calls `onSessionEnded` once its last report is sent.
+    /// Ends the reported session, if one is running.
     private func endReporting() {
         guard let session, let reporter = session.reporter else { return }
         update { $0.reporter = nil }
         let last = state()
         let drain = reporter.stop(last)
         lastReports = drain
-        Task { [weak self] in
-            let reported = await drain.value
-            self?.onSessionEnded?(EndedSession(item: session.plan.item, position: last.position, reported: reported))
-        }
+        onSessionEnded?(EndedSession(item: session.plan.item, client: session.context.client, position: last.position, reported: drain))
     }
 
     private func reportProgress(isPaused: Bool? = nil) {
@@ -362,8 +359,10 @@ public final class Player {
     }
 
     private func state(isPaused: Bool? = nil) -> PlaybackReporter.State {
-        PlaybackReporter.State(position: engine.clock.currentTime, isPaused: isPaused ?? (engine.state != .playing),
-                               audio: audioStream, subtitle: subtitleStream)
+        // Until playback starts the clock reads 0, and reporting that would lose the resume point.
+        let clock = engine.clock.currentTime
+        return PlaybackReporter.State(position: clock > 0 ? clock : position, isPaused: isPaused ?? (engine.state != .playing),
+                                      audio: audioStream, subtitle: subtitleStream)
     }
 
     private func options(for plan: PlaybackPlan, settings: PlayerSettings) -> LoadOptions {

@@ -46,6 +46,9 @@ final class AppModel {
             cloud?.push()
         }
     }
+    private var resumePoints = ResumePoints.load(from: Screenshots.defaults) {
+        didSet { resumePoints.save(to: Screenshots.defaults) }
+    }
     #if os(iOS)
     /// A TV asking, over the pairing link, to be signed in with this account.
     var pendingSignIn: SignInRequest?
@@ -58,11 +61,7 @@ final class AppModel {
         } catch {
             fatalError("AetherEngine failed to start: \(error)")
         }
-        player.onSessionEnded = { [weak self] ended in
-            EngineLog.emit("[imbue] session ended: \(ended.item.name) at \(Int(ended.position))s, reported \(ended.reported)", category: .engine)
-            self?.libraryRevision += 1
-            self?.downloads.sessionEnded(ended.item.id, at: ended.position, reported: ended.reported)
-        }
+        player.onSessionEnded = { [weak self] ended in self?.sessionEnded(ended) }
         player.onCreditsSkipped = { [weak self] in self?.playUpNext() }
         sessions = Keychain.sessions
         clients = Self.clients(for: sessions, reusing: [])
@@ -272,6 +271,7 @@ final class AppModel {
     func set(_ flag: UserFlag, _ on: Bool, for item: Item) async throws {
         guard let client = client(for: item) else { return }
         try await client.set(flag, on, item: item.id)
+        if flag == .played { resumePoints.forget(item, account: client.session.accountID) }
         libraryRevision += 1
     }
 
@@ -300,12 +300,18 @@ final class AppModel {
     /// The episode after the one playing, looked up as it starts; nil for anything else and at the end of a show.
     private(set) var upNext: Item?
 
+    /// `item` with the resume point this device remembers, where the server has none or is still catching up.
+    func resuming(_ item: Item) -> Item {
+        guard item.type.isPlayable, let client = client(for: item) else { return item }
+        return resumePoints.applied(to: item, account: client.session.accountID)
+    }
+
     /// Starts an item: on the targeted remote device if one is selected on iOS, otherwise locally.
     /// `from` overrides the item's resume point; pass 0 to start over.
     func play(_ item: Item, from start: TimeInterval? = nil, source: String? = nil) {
         #if os(iOS)
         if let target = remote.targetSession, remote.canPlayRemotely(item) {
-            remote.play(item, from: start, on: target)
+            remote.play(resuming(item), from: start, on: target)
             return
         }
         #endif
@@ -315,6 +321,7 @@ final class AppModel {
     /// Plays an item on this device, replacing whatever plays: its download if there is one, else from the server.
     func playLocal(_ item: Item, from start: TimeInterval? = nil, source: String? = nil) {
         guard let client = client(for: item) else { return }
+        let item = resuming(item)
         playSource = source
         if let plan = downloads.localPlayback(for: item, from: start) {
             player.play(plan, client: client, settings: settings)
@@ -326,6 +333,17 @@ final class AppModel {
             let next = await episode(after: item)
             // Something else may have started meanwhile.
             if player.item?.id == item.id { upNext = next }
+        }
+    }
+
+    /// Remembers the spot at once, then refetches watch state when the server has it, or keeps it for later when offline.
+    private func sessionEnded(_ ended: EndedSession) {
+        resumePoints.left(ended.item, at: ended.position, account: ended.client.session.accountID)
+        Task {
+            let reported = await ended.reported.value
+            EngineLog.emit("[imbue] session ended: \(ended.item.name) at \(Int(ended.position))s, reported \(reported)", category: .engine)
+            libraryRevision += 1
+            downloads.sessionEnded(ended.item.id, at: ended.position, reported: reported)
         }
     }
 

@@ -148,7 +148,7 @@ private struct EpisodeRow: View {
     @State private var flags = FlagToggles()
 
     var body: some View {
-        let shown = flags.applied(to: episode)
+        let shown = flags.applied(to: model.resuming(episode))
         HStack(alignment: .top, spacing: 8) {
             Button { model.play(shown, source: source) } label: {
                 HStack(alignment: .top, spacing: 14) {

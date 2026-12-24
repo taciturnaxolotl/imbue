@@ -14,8 +14,6 @@ import UIKit
 public final class Downloads {
     /// The background session's identifier, for the app's `.backgroundTask(.urlSession(...))`.
     public static let sessionIdentifier = "sh.dunkirk.imbue.downloads"
-    /// The share of an item after which it counts as watched, as Jellyfin's default.
-    static let playedFraction = 0.9
 
     public private(set) var downloads: [Download] = []
     public private(set) var keptSeries: Set<Item.ID> = []
@@ -269,7 +267,7 @@ public final class Downloads {
     /// later if it missed the stop report. A watched episode of a kept series makes way for the next one.
     public func sessionEnded(_ id: Item.ID, at position: TimeInterval, reported: Bool) {
         guard let download = self[id] else { return }
-        let played = download.item.runtime.map { position >= $0 * Self.playedFraction } ?? false
+        let played = download.item.runtime.map { position >= $0 * ResumePoints.finished } ?? false
         update(id) { download in
             var data = download.item.userData ?? UserData()
             data.played = played || data.played == true

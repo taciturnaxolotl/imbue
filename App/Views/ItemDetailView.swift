@@ -34,7 +34,7 @@ private struct DetailContent: View {
     @State private var overscroll: CGFloat = 0
     @State private var barOpacity: Double = 0
 
-    private var item: Item { flags.applied(to: detail.item) }
+    private var item: Item { flags.applied(to: model.resuming(detail.item)) }
 
     var body: some View {
         ScrollView {
@@ -119,7 +119,7 @@ private struct DetailContent: View {
         return item.yearText.map { "\(item.name) (\($0))" } ?? item.name
     }
 
-    private var playTarget: Item? { item.type.isPlayable ? item : detail.nextEpisode }
+    private var playTarget: Item? { item.type.isPlayable ? item : detail.nextEpisode.map(model.resuming) }
 
     private func playLabel(_ target: Item) -> String {
         let prefix = target.userData?.resumePosition.map { "Resume \(formatClock($0))" } ?? "Play"
