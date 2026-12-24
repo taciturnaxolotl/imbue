@@ -118,6 +118,9 @@ struct Transport: Sendable {
         let data: Data, response: URLResponse
         do {
             (data, response) = try await urlSession.data(for: request)
+        } catch let error as URLError where error.code == .cancelled && Task.isCancelled {
+            // As every other await says it.
+            throw CancellationError()
         } catch where isRead && ResponseCache.isUnreachable(error) {
             guard let cached = ResponseCache.cached(for: request.url!, server: server) else { throw error }
             return cached

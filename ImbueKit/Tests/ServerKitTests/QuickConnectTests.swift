@@ -7,6 +7,13 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var answers: [String: [(Int, String)]] = [:]
     nonisolated(unsafe) static var requests: [URLRequest] = []
     static let lock = NSLock()
+    /// A status that leaves the request unanswered.
+    static let hangs = 0
+
+    /// Waits until `path` has been asked for.
+    static func asked(for path: String) async throws {
+        while !lock.withLock({ requests.contains { $0.url?.path() == path } }) { try await Task.sleep(for: .milliseconds(1)) }
+    }
 
     static func session(_ answers: [String: [(Int, String)]]) -> URLSession {
         lock.withLock { self.answers = answers; requests = [] }
@@ -27,6 +34,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             Self.answers[key] = queue
             return next
         }
+        guard status != Self.hangs else { return }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
@@ -91,14 +99,15 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         } catch JellyfinError.quickConnectExpired {}
     }
 
-    @Test func cancellingStopsPolling() async throws {
+    /// Between polls, and in the middle of one the server hasn't answered.
+    @Test(arguments: [200, StubProtocol.hangs]) func cancellingStopsPolling(status: Int) async throws {
         let session = StubProtocol.session([
             "POST /QuickConnect/Initiate": [(200, String(format: state, "false"))],
-            "GET /QuickConnect/Connect": [(200, String(format: state, "false"))],
+            "GET /QuickConnect/Connect": [(status, String(format: state, "false"))],
         ])
         let code = try await JellyfinClient.startQuickConnect(on: server, device: device, urlSession: session)
-        let task = Task { try await JellyfinClient.awaitApproval(of: code, interval: .milliseconds(20), urlSession: session) }
-        try await Task.sleep(for: .milliseconds(60))
+        let task = Task { try await JellyfinClient.awaitApproval(of: code, interval: .seconds(60), urlSession: session) }
+        try await StubProtocol.asked(for: "/QuickConnect/Connect")
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
     }
