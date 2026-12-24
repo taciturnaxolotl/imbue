@@ -9,8 +9,8 @@ struct SkipSegmentButton: View {
         let segment = model.settings.segmentSkipping == .ask ? model.player.skippableSegment : nil
         ZStack {
             if let segment {
-                Button { model.player.skipSegment() } label: {
-                    Label(segment.skipTitle, systemImage: "forward.end.fill")
+                Button { model.skip(segment) } label: {
+                    Label(model.skipTitle(for: segment), systemImage: "forward.end.fill")
                         .font(.headline)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 20)

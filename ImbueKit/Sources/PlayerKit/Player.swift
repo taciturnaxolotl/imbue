@@ -50,6 +50,9 @@ public final class Player {
     public private(set) var skippableSegment: MediaSegment?
     /// Called once a session that ended has sent its last report, so watch state can be refetched, or kept for later when offline.
     @ObservationIgnored public var onSessionEnded: (@MainActor (EndedSession) -> Void)?
+    /// Takes the place of stopping when an item whose credits were skipped reaches its end.
+    @ObservationIgnored public var onCreditsSkipped: (@MainActor () -> Void)?
+    @ObservationIgnored private var creditsSkipped = false
 
     /// The load in flight, nil once it lands: a first play, a renegotiation or a foreground restore. Each replaces the last.
     @ObservationIgnored private var load: Task<Void, Never>?
@@ -105,7 +108,9 @@ public final class Player {
             case .ended, .error:
                 Task { @MainActor [weak self] in
                     guard let self, plan != nil, self.load == nil else { return }
-                    if case .error(let message) = state { fail(message) } else { stop() }
+                    if case .error(let message) = state { return fail(message) }
+                    guard creditsSkipped, let onCreditsSkipped else { stop(); return }
+                    onCreditsSkipped()
                 }
             default: break
             }
@@ -161,6 +166,7 @@ public final class Player {
         error = nil
         playhead = 0
         autoSkipped = []
+        creditsSkipped = false
         pendingSeek = nil
         let context = Context(client: client, settings: settings)
         phase = .negotiating(item, context)
@@ -200,6 +206,8 @@ public final class Player {
     /// Seeks, at any point: the engine keeps a seek made while it loads, and one made before the server
     /// answered is applied once the load lands.
     public func seek(to target: TimeInterval) async {
+        // Going back into the item after skipping its credits means it is still being watched.
+        creditsSkipped = false
         guard !engine.hasFirstFrameReadyForDisplay else { return await engine.seek(to: target) }
         pendingSeek = target
         if case .playing = phase { await engine.seek(to: target) }
@@ -210,11 +218,13 @@ public final class Player {
         Task { await seek(to: target) }
     }
 
-    /// Seeks to the end of the segment under the playhead; credits that run to the end end playback.
-    public func skipSegment() {
+    /// Seeks to the end of the segment under the playhead, or with `toEnd` past everything after it too.
+    public func skipSegment(toEnd: Bool = false) {
         guard let segment = skippableSegment else { return }
-        let duration = engine.duration
-        Task { await engine.seek(to: duration > 0 ? min(segment.end, duration) : segment.end) }
+        if segment.type == .outro { creditsSkipped = true }
+        let end = engine.duration > 0 ? engine.duration : segment.end
+        let target = toEnd ? end : min(segment.end, end)
+        Task { await engine.seek(to: target) }
     }
 
     /// Ends playback, including one still negotiating, telling the server where the viewer stopped.

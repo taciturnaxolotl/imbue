@@ -181,6 +181,15 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
         episodes.first { $0.playedFraction != nil } ?? episodes.first { $0.userData?.played != true } ?? episodes.first
     }
 
+    /// The episode airing right after this one, watched or not. Regular episodes never lead into Specials.
+    public func following(in episodes: [Item]) -> Item? {
+        guard type == .episode, parentIndexNumber != nil, indexNumber != nil else { return nil }
+        return episodes
+            .filter { $0.indexNumber != nil && ($0.parentIndexNumber == 0) == (parentIndexNumber == 0) }
+            .filter { airingOrder.lexicographicallyPrecedes($0.airingOrder) }
+            .min { $0.airingOrder.lexicographicallyPrecedes($1.airingOrder) }
+    }
+
     /// A stub of the series above an episode or season, to navigate to.
     public var series: Item? {
         guard type.belongsToSeries, let seriesID else { return nil }

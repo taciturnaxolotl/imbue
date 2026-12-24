@@ -63,6 +63,7 @@ final class AppModel {
             self?.libraryRevision += 1
             self?.downloads.sessionEnded(ended.item.id, at: ended.position, reported: ended.reported)
         }
+        player.onCreditsSkipped = { [weak self] in self?.playUpNext() }
         sessions = Keychain.sessions
         clients = Self.clients(for: sessions, reusing: [])
         let active = Screenshots.defaults.string(forKey: Self.activeKey)
@@ -296,6 +297,9 @@ final class AppModel {
     /// The `playSource` id playback was started from, for the player to zoom out of.
     private(set) var playSource: String?
 
+    /// The episode after the one playing, looked up as it starts; nil for anything else and at the end of a show.
+    private(set) var upNext: Item?
+
     /// Starts an item: on the targeted remote device if one is selected on iOS, otherwise locally.
     /// `from` overrides the item's resume point; pass 0 to start over.
     func play(_ item: Item, from start: TimeInterval? = nil, source: String? = nil) {
@@ -317,6 +321,36 @@ final class AppModel {
         } else {
             player.play(item, from: start, client: client, settings: settings)
         }
+        upNext = nil
+        Task {
+            let next = await episode(after: item)
+            // Something else may have started meanwhile.
+            if player.item?.id == item.id { upNext = next }
+        }
+    }
+
+    private func episode(after item: Item) async -> Item? {
+        if isOffline { return item.following(in: offline.downloads.map(\.item).filter { $0.seriesID == item.seriesID }) }
+        return try? await client(for: item)?.episode(after: item)
+    }
+
+    /// The next episode credits lead on to; nil over any other segment.
+    private func upNext(over segment: MediaSegment) -> Item? { segment.type == .outro ? upNext : nil }
+
+    func skipTitle(for segment: MediaSegment) -> String {
+        upNext(over: segment) == nil ? segment.skipTitle : "Play Next Episode"
+    }
+
+    /// Going to the next episode still plays out the end of this one, which is what has the server count it as watched.
+    func skip(_ segment: MediaSegment) { player.skipSegment(toEnd: upNext(over: segment) != nil) }
+
+    /// Goes on to the next episode, or closes the player when there is none.
+    private func playUpNext() {
+        EngineLog.emit("[imbue] credits skipped, next \(upNext?.name ?? "none")", category: .engine)
+        // Picture in Picture closes with its item, which would stop the next one as it started.
+        guard let upNext, !player.engine.pictureInPictureActive else { return stopPlayback() }
+        // The same source, so the player still zooms back to where it was opened from.
+        playLocal(upNext, source: playSource)
     }
 
     func stopPlayback() {

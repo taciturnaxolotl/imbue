@@ -198,6 +198,14 @@ public struct JellyfinClient: Sendable {
         try await list("Shows/\(seriesID)/Episodes", ["seasonId": seasonID], fields: Self.itemFields + ",MediaSources")
     }
 
+    /// The episode airing right after `episode`, across seasons; nil at the end of the show.
+    public func episode(after episode: Item) async throws -> Item? {
+        guard let seriesID = episode.seriesID else { return nil }
+        let episodes = try await list("Shows/\(seriesID)/Episodes", ["isMissing": "false"], fields: "")
+        guard let next = episode.following(in: episodes) else { return nil }
+        return try await item(next.id)
+    }
+
     /// The series' first `limit` unplayed episodes in airing order, specials left out.
     public func unwatchedEpisodes(of seriesID: Item.ID, limit: Int) async throws -> [Item] {
         let episodes = try await list("Items", [

@@ -250,6 +250,18 @@ import Testing
         #expect(Item.next(in: []) == nil)
     }
 
+    @Test func followingEpisode() {
+        let special = Self.episode("s", season: 0, number: 1)
+        let first = Self.episode("1", number: 1), last = Self.episode("2", number: 2, UserData(played: true))
+        let second = Self.episode("3", season: 2, number: 1)
+        let all = [special, second, last, first]
+        #expect(first.following(in: all)?.id == "2")
+        #expect(last.following(in: all)?.id == "3")
+        #expect(second.following(in: all) == nil)
+        #expect(special.following(in: all) == nil)
+        #expect(Self.item(nil).following(in: all) == nil)
+    }
+
     @Test func focusedEpisodeStaysUntilFinished() {
         let next = Self.episode("2", number: 2)
         let detail = ItemDetail(item: Self.item(nil, type: .series), seasons: [], nextEpisode: next, similar: [])

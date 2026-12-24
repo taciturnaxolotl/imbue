@@ -141,9 +141,9 @@ struct SystemPlayer: UIViewControllerRepresentable {
         }
 
         private func skipActions() -> [UIAction] {
-            let player = model.player
-            guard model.settings.segmentSkipping == .ask, let segment = player.skippableSegment else { return [] }
-            return [UIAction(title: segment.skipTitle, image: UIImage(systemName: "forward.end.fill")) { _ in player.skipSegment() }]
+            let model = model
+            guard model.settings.segmentSkipping == .ask, let segment = model.player.skippableSegment else { return [] }
+            return [UIAction(title: model.skipTitle(for: segment), image: UIImage(systemName: "forward.end.fill")) { _ in model.skip(segment) }]
         }
 
         /// AVKit's menus switch a direct play's tracks itself, but a transcode carries one audio track and only
