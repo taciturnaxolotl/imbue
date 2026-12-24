@@ -1,3 +1,4 @@
+import AetherEngine
 import DownloadKit
 import PlayerKit
 import ServerKit
@@ -57,6 +58,7 @@ private struct AppRoot: View {
         }
         #endif
         .onChange(of: scenePhase) { _, phase in
+            EngineLog.emit("[imbue] scene \(phase)", category: .engine)
             switch phase {
             case .active:
                 if model.isOffline { Task { await model.connectivity.check() } }
@@ -65,7 +67,8 @@ private struct AppRoot: View {
                     model.remote.refresh()
                 }
             case .background:
-                model.remote.disconnect()
+                // In Picture in Picture the app keeps running, and reconnecting would land on the window's flight back.
+                if !model.player.engine.pictureInPictureActive { model.remote.disconnect() }
             default:
                 break
             }

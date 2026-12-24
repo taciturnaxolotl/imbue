@@ -47,9 +47,13 @@ final class PictureInPicture: NSObject, @preconcurrency AVPictureInPictureContro
 
     /// The player screen is back, with a surface for the window to return into.
     func playerShown() {
-        restore?(true)
-        restore = nil
+        guard let restore else { return }
+        self.restore = nil
+        log("player screen back")
+        restore(true)
     }
+
+    private func log(_ event: String) { EngineLog.emit("[imbue] pip: \(event)", category: .engine) }
 
     /// Each software load builds a new display layer; the native route keeps one layer across its reloads.
     private func adopt(native layer: AVPlayerLayer?, software: SoftwarePiPSource?) {
@@ -78,6 +82,7 @@ final class PictureInPicture: NSObject, @preconcurrency AVPictureInPictureContro
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        log("stopped")
         ended()
     }
 
@@ -87,9 +92,13 @@ final class PictureInPicture: NSObject, @preconcurrency AVPictureInPictureContro
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,
                                     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+        log("returning, player screen \(hidesPlayer ? "away" : "up")")
         guard hidesPlayer else { return completion(true) }
         restore = completion
-        hidesPlayer = false
+        // The window's own flight is the animation; the screen zooming in first would hold it up.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { hidesPlayer = false }
     }
 }
 #endif

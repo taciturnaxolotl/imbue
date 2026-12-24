@@ -38,7 +38,8 @@ struct CustomPlayer: View {
                 Diagnostics(engine: engine).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             #if os(iOS)
-            if pip.isActive { PictureInPicturePlaceholder() }
+            // On an AVPlayerLayer iOS draws its own.
+            if pip.isActive, engine.videoRoute == .software { PictureInPicturePlaceholder() }
             touchTarget
             PlayerChrome(engine: engine, speed: $speed, visible: controlsVisible, poke: poke, holdOpen: holdOpen, close: close)
             #else
