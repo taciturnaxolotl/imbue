@@ -4,11 +4,24 @@ import SwiftUI
 
 struct ItemDetailView: View {
     let item: Item
+    /// When opened from an episode card (Continue Watching, Next Up, Search), keeps that episode
+    /// as the show's play target until it's finished, and opens directly to its season.
+    var focusedEpisode: Item?
 
     var body: some View {
-        Loader { try await $0.detail(for: item) } offline: { $0.detail(for: item) } content: { DetailContent(detail: $0) }
-            .imbueScreen()
-            .detailBarStyle()
+        Loader { client in
+            guard let focusedEpisode else { return try await client.detail(for: item) }
+            async let fresh = try? client.item(focusedEpisode.id)
+            return try await client.detail(for: item).focused(on: focusedEpisode, fresh: fresh)
+        } offline: { library in
+            let detail = library.detail(for: item)
+            guard let focusedEpisode else { return detail }
+            return detail?.focused(on: focusedEpisode, fresh: detail?.episodes.first { $0.id == focusedEpisode.id })
+        } content: {
+            DetailContent(detail: $0)
+        }
+        .imbueScreen()
+        .detailBarStyle()
     }
 }
 
@@ -69,11 +82,11 @@ private struct DetailContent: View {
     @ViewBuilder private var episodes: some View {
         switch item.type {
         case .series where detail.seasons.isEmpty && model.isOffline:
-            DownloadedSeasons(episodes: detail.episodes)
+            DownloadedSeasons(episodes: detail.episodes, next: detail.nextEpisode)
         case .series:
-            SeasonsAndEpisodes(seriesID: item.id, seasons: detail.seasons, initialSeasonID: detail.nextEpisode?.seasonID)
+            SeasonsAndEpisodes(seriesID: item.id, seasons: detail.seasons, next: detail.nextEpisode)
         case .season:
-            EpisodeList(episodes: detail.episodes)
+            EpisodeList(episodes: detail.episodes, next: detail.nextEpisode)
         default:
             EmptyView()
         }

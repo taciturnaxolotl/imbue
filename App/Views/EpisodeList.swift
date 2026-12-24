@@ -5,8 +5,10 @@ import SwiftUI
 struct SeasonsAndEpisodes: View {
     let seriesID: Item.ID
     let seasons: [Item]
-    var initialSeasonID: Item.ID?
+    /// The episode to play next, whose season shows first.
+    var next: Item?
     @State private var selected: Item.ID?
+    @FocusState private var focused: Item.ID?
 
     var body: some View {
         let current = seasons.first { $0.id == selected ?? defaultSeason }
@@ -16,11 +18,23 @@ struct SeasonsAndEpisodes: View {
                     HStack(spacing: 10) {
                         ForEach(seasons) { season in
                             SeasonChip(season: season, selected: season.id == current?.id) { selected = season.id }
+                                .focused($focused, equals: season.id)
                         }
                     }
                 }
                 .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
                 .scrollClipDisabled()
+                #if os(tvOS)
+                // A section, so moving down from the centred buttons can't pass the chips by.
+                .focusSection()
+                .defaultFocus($focused, current?.id, priority: .userInitiated)
+                .task(id: focused) {
+                    guard let focused, focused != current?.id else { return }
+                    // Running along the row loads only the season it stops on.
+                    try? await Task.sleep(for: .milliseconds(250))
+                    if !Task.isCancelled { selected = focused }
+                }
+                #endif
             } else if let only = seasons.first {
                 SectionHeader(title: only.name)
             }
@@ -28,7 +42,7 @@ struct SeasonsAndEpisodes: View {
                 Loader { try await $0.episodes(of: seriesID, season: current.id) } content: { episodes in
                     VStack(alignment: .leading, spacing: 16) {
                         SeasonBar(season: current, episodes: episodes)
-                        EpisodeList(episodes: episodes)
+                        EpisodeList(episodes: episodes, next: next)
                     }
                 }
                 .frame(minHeight: 120)
@@ -39,7 +53,7 @@ struct SeasonsAndEpisodes: View {
 
     /// The season being watched, else the first unplayed one, passing over Specials unless that's all there is.
     private var defaultSeason: Item.ID? {
-        if let initialSeasonID, seasons.contains(where: { $0.id == initialSeasonID }) { return initialSeasonID }
+        if let id = next?.seasonID, seasons.contains(where: { $0.id == id }) { return id }
         let regular = seasons.filter { !$0.isSpecials }
         let candidates = regular.isEmpty ? seasons : regular
         return (candidates.first { $0.userData?.played != true } ?? candidates.first)?.id
@@ -100,13 +114,14 @@ private struct SeasonBar: View {
 /// A show's downloaded episodes under their season names, for its page offline.
 struct DownloadedSeasons: View {
     let episodes: [Item]
+    var next: Item?
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
             ForEach(OfflineLibrary.seasons(episodes)) { season in
                 VStack(alignment: .leading, spacing: 16) {
                     SectionHeader(title: season.title)
-                    EpisodeList(episodes: season.episodes)
+                    EpisodeList(episodes: season.episodes, next: next)
                 }
             }
         }
@@ -115,60 +130,83 @@ struct DownloadedSeasons: View {
 
 struct EpisodeList: View {
     let episodes: [Item]
+    var next: Item?
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 20) {
-            ForEach(episodes) { EpisodeRow(episode: $0) }
+            ForEach(episodes) { EpisodeRow(episode: $0, isNext: $0.id == next?.id) }
         }
         .padding(.horizontal, Metrics.screenPadding)
     }
 }
 
-/// Opens the episode's page; a long press plays it, flips its watched state or downloads it.
+/// Plays the episode; a long press, or the menu beside it on iOS, has everything else.
 private struct EpisodeRow: View {
     @Environment(AppModel.self) private var model
     let episode: Item
+    let isNext: Bool
     @State private var flags = FlagToggles()
 
     var body: some View {
         let shown = flags.applied(to: episode)
-        NavigationLink(value: episode) {
-            HStack(alignment: .top, spacing: 14) {
-                Artwork(item: shown, style: .wide, corner: Metrics.cardCorner - 4)
-                    .frame(width: Metrics.episodeThumbWidth)
-                    .playSource(source)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text([episode.indexNumber.map { "\($0)." }, episode.name].compactMap { $0 }.joined(separator: " "))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                    if let detail {
-                        Text(detail).font(.caption).foregroundStyle(Color.imbueSecondary)
+        HStack(alignment: .top, spacing: 8) {
+            Button { model.play(shown, source: source) } label: {
+                HStack(alignment: .top, spacing: 14) {
+                    Artwork(item: shown, style: .wide, corner: Metrics.cardCorner - 4)
+                        .frame(width: Metrics.episodeThumbWidth)
+                        .playSource(source)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text([episode.indexNumber.map { "\($0)." }, episode.name].compactMap { $0 }.joined(separator: " "))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(isNext ? Color.imbueAccent : .white)
+                            .lineLimit(2)
+                        if let detail = detail(of: shown) {
+                            Text(detail).font(.caption).foregroundStyle(Color.imbueSecondary)
+                        }
+                        if let overview = episode.overview {
+                            Text(overview).font(.caption).foregroundStyle(Color.imbueSecondary).lineLimit(3)
+                        }
                     }
-                    if let overview = episode.overview {
-                        Text(overview).font(.caption).foregroundStyle(Color.imbueSecondary).lineLimit(3)
-                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .contentShape(.rect)
             }
-            .contentShape(.rect)
-        }
-        .cardButtonStyle()
-        .contextMenu {
-            Button(shown.userData?.resumePosition == nil ? "Play" : "Resume", systemImage: "play") { model.play(episode, source: source) }
-            DetailAction.playFromBeginning(shown, model: model, source: source)?.menuButton
-            if !model.isOffline { flags.action(.played, for: shown, model: model).menuButton }
-            ForEach(model.downloads.actions(for: episode)) { $0.menuButton }
+            .cardButtonStyle()
+            .contextMenu { episodeActions(for: shown) }
+
+            #if os(iOS)
+            Menu {
+                episodeActions(for: shown)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.imbueSecondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Episode options")
+            #endif
         }
         .onChange(of: episode) { flags.settle(with: $1) }
     }
 
+    @ViewBuilder
+    private func episodeActions(for shown: Item) -> some View {
+        Button(shown.userData?.resumePosition == nil ? "Play" : "Resume", systemImage: "play") {
+            model.play(shown, source: source)
+        }
+        DetailAction.playFromBeginning(shown, model: model, source: source)?.menuButton
+        if !model.isOffline { flags.action(.played, for: shown, model: model).menuButton }
+        ForEach(model.downloads.actions(for: episode)) { $0.menuButton }
+    }
+
     private var source: String { "episode-\(episode.id)" }
 
-    private var detail: String? {
+    private func detail(of shown: Item) -> String? {
         var parts: [String] = []
         if let runtime = episode.runtime { parts.append(formatRuntime(runtime)) }
-        if let remaining = episode.remainingText { parts.append(remaining) }
+        if let remaining = shown.remainingText { parts.append(remaining) }
         if let date = episode.premiereDate { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

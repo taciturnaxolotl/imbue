@@ -63,10 +63,11 @@ struct Loader<Value: Sendable, Content: View>: View {
         }
     }
 
-    /// The resume point a detail page loaded, for tracing stale resume points.
+    /// The resume point and next episode a detail page loaded, for tracing stale ones.
     private static func resumeNote(_ value: Value) -> String {
         guard let detail = value as? ItemDetail else { return "" }
-        return ", \(detail.item.name) resume \(Int(detail.item.userData?.resumePosition ?? 0))s played \(detail.item.userData?.played == true)"
+        let next = detail.nextEpisode.map { ", next S\($0.parentIndexNumber ?? 0)E\($0.indexNumber ?? 0) played \($0.userData?.played == true)" } ?? ""
+        return ", \(detail.item.name) resume \(Int(detail.item.userData?.resumePosition ?? 0))s played \(detail.item.userData?.played == true)\(next)"
     }
 
     private var hasValue: Bool {

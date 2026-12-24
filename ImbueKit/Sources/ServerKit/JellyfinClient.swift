@@ -95,6 +95,16 @@ public struct ItemDetail: Sendable {
         self.nextEpisode = nextEpisode
         self.similar = similar
     }
+
+    /// The show's page opened on `episode`, which stays the one to play until the viewer finishes it. `fresh` is that
+    /// episode as it stands now; one already watched when it was opened stays, being there to rewatch.
+    public func focused(on episode: Item, fresh: Item?) -> ItemDetail {
+        let current = fresh ?? episode
+        guard episode.userData?.played == true || current.userData?.played != true else { return self }
+        var detail = self
+        detail.nextEpisode = current
+        return detail
+    }
 }
 
 public struct JellyfinClient: Sendable {

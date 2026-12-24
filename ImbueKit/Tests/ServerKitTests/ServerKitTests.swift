@@ -250,6 +250,18 @@ import Testing
         #expect(Item.next(in: []) == nil)
     }
 
+    @Test func focusedEpisodeStaysUntilFinished() {
+        let next = Self.episode("2", number: 2)
+        let detail = ItemDetail(item: Self.item(nil, type: .series), seasons: [], nextEpisode: next, similar: [])
+        let opened = Self.episode("1", number: 1)
+        let started = Self.episode("1", number: 1, UserData(playbackPositionTicks: Ticks.ticks(30)))
+        let watched = Self.episode("1", number: 1, UserData(played: true))
+        #expect(detail.focused(on: opened, fresh: started).nextEpisode == started)
+        #expect(detail.focused(on: opened, fresh: nil).nextEpisode == opened)
+        #expect(detail.focused(on: opened, fresh: watched).nextEpisode == next)
+        #expect(detail.focused(on: watched, fresh: watched).nextEpisode == watched)
+    }
+
     @Test func airingOrderPutsSpecialsLast() {
         let episodes = [Self.episode("s", season: 0, number: 1), Self.episode("b", season: 2, number: 1), Self.episode("a", season: 1, number: 9)]
         #expect(episodes.sorted { $0.airingOrder.lexicographicallyPrecedes($1.airingOrder) }.map(\.id) == ["a", "b", "s"])

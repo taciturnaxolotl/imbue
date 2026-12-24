@@ -40,7 +40,8 @@ struct ShelfView: View {
     }
 }
 
-/// Where tapping an item goes: playable things and shows get a detail page, containers get a grid.
+/// Where tapping an item goes: episodes open their show's page focused on that episode, other playable
+/// things and shows get a detail page, and containers get a grid.
 struct ItemDestination: View {
     @Environment(AppModel.self) private var model
     @Environment(\.signedInClient) private var shown
@@ -48,7 +49,9 @@ struct ItemDestination: View {
 
     var body: some View {
         Group {
-            if item.type.hasDetailPage {
+            if item.type == .episode, let series = item.series {
+                ItemDetailView(item: series, focusedEpisode: item)
+            } else if item.type.hasDetailPage {
                 ItemDetailView(item: item)
             } else {
                 LibraryView(parent: item)
