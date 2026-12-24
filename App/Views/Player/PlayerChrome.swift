@@ -25,6 +25,7 @@ struct PlayerChrome: View {
                 TopControls(opened: holdOpen, close: close).shown(visible)
                 #endif
                 Spacer()
+                if engine.isLoadingSubtitles { SubtitlesLoading() }
                 SkipSegmentButton().frame(maxWidth: .infinity, alignment: .trailing)
                 bottomBar.shown(visible)
             }
@@ -64,6 +65,17 @@ struct PlayerChrome: View {
             }
         }
         .lineLimit(1)
+    }
+}
+
+/// Says a picked track is on its way: the server can take minutes to pull one out of a big file the first time.
+struct SubtitlesLoading: View {
+    var body: some View {
+        Label("Loading subtitles…", systemImage: "captions.bubble")
+            .font(.subheadline)
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.8), radius: 3)
+            .allowsHitTesting(false)
     }
 }
 

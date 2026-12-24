@@ -195,7 +195,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
 
 /// A spinner over the picture until AVKit has a player to take over, since negotiating and probing
 /// can take a moment on a slow link. Steps aside as soon as `currentAVPlayer` exists so AVKit's own
-/// loading indicator never stacks with ours.
+/// loading indicator never stacks with ours. After that it only speaks up while a picked subtitle loads.
 private struct LoadingCover: View {
     @ObservedObject var engine: AetherEngine
 
@@ -206,5 +206,8 @@ private struct LoadingCover: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if engine.isLoadingSubtitles { SubtitlesLoading().padding(.bottom, 60) }
+        }
     }
 }

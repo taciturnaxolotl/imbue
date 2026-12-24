@@ -297,6 +297,11 @@ public final class Player {
         try Task.checkCancellation()
         // A seek made while the server was still answering had no load to keep it.
         if let target = pendingSeek, !engine.hasFirstFrameReadyForDisplay { await engine.seek(to: target) }
+        // The engine doesn't apply `initialSubtitleTrackID` on this route. The plan's pick, as the load cleared the session's.
+        if engine.videoRoute == .remoteBypass, engine.activeSubtitleTrackIndex == nil,
+           let id = plan.subtitleStream.flatMap(plan.engineTrackID) {
+            engine.selectSubtitleTrack(index: id)
+        }
         #if os(tvOS)
         // AVKit draws the subtitle on tvOS's native player; on remoteBypass AVPlayer already owns the selection.
         if engine.videoRoute != .remoteBypass { engine.setNativeSubtitleRendering(true) }
