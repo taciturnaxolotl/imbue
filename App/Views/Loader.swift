@@ -6,6 +6,7 @@ import SwiftUI
 /// refresh when `refreshable`, keeping the old value on screen meanwhile. While offline it shows what `offline`
 /// builds from downloads instead, when that is anything.
 /// Reloads on a new library revision or a retry, not when `load` changes; give it an `.id` for that.
+/// Given an `initial` value it shows that at once and refetches in place.
 struct Loader<Value: Sendable, Content: View>: View {
     @Environment(\.client) private var client
     @Environment(AppModel.self) private var model
@@ -18,9 +19,10 @@ struct Loader<Value: Sendable, Content: View>: View {
     /// The revision `result` reflects, so coming back to the screen doesn't refetch it.
     @State private var loadedRevision: Int?
 
-    init(refreshable: Bool = false, _ load: @escaping (JellyfinClient) async throws -> Value,
+    init(refreshable: Bool = false, initial: Value? = nil, _ load: @escaping (JellyfinClient) async throws -> Value,
          offline: ((OfflineLibrary) -> Value?)? = nil, @ViewBuilder content: @escaping (Value) -> Content) {
         self.refreshable = refreshable
+        _result = State(initialValue: initial.map { .success($0) })
         self.load = load
         self.offline = offline
         self.content = content

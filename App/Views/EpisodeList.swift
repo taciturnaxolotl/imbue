@@ -7,8 +7,13 @@ struct SeasonsAndEpisodes: View {
     let seasons: [Item]
     /// The episode to play next, whose season shows first.
     var next: Item?
+    @Environment(\.client) private var client
     @State private var selected: Item.ID?
     @FocusState private var focused: Item.ID?
+    /// The seasons fetched so far, so switching to one shows it at once.
+    @State private var ready: [Item.ID: [Item]] = [:]
+    /// How tall the last season stood, held while the next one loads so the page doesn't jump.
+    @State private var height: CGFloat = 0
 
     var body: some View {
         let current = seasons.first { $0.id == selected ?? defaultSeason }
@@ -30,8 +35,8 @@ struct SeasonsAndEpisodes: View {
                 .defaultFocus($focused, current?.id, priority: .userInitiated)
                 .task(id: focused) {
                     guard let focused, focused != current?.id else { return }
-                    // Running along the row loads only the season it stops on.
-                    try? await Task.sleep(for: .milliseconds(250))
+                    // Running along the row shows only the season it stops on.
+                    try? await Task.sleep(for: .milliseconds(ready[focused] == nil ? 250 : 100))
                     if !Task.isCancelled { selected = focused }
                 }
                 #endif
@@ -39,15 +44,30 @@ struct SeasonsAndEpisodes: View {
                 SectionHeader(title: only.name)
             }
             if let current {
-                Loader { try await $0.episodes(of: seriesID, season: current.id) } content: { episodes in
+                Loader(initial: ready[current.id]) { client in
+                    let episodes = try await client.episodes(of: seriesID, season: current.id)
+                    ready[current.id] = episodes
+                    return episodes
+                } content: { episodes in
                     VStack(alignment: .leading, spacing: 16) {
                         SeasonBar(season: current, episodes: episodes)
                         EpisodeList(episodes: episodes, next: next)
                     }
                 }
-                .frame(minHeight: 120)
+                .frame(minHeight: ready[current.id] == nil ? max(height, 120) : 120, alignment: .top)
                 .id(current.id)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
             }
+        }
+        .task(id: ready[current?.id ?? ""] != nil) { await fetchRest(from: current) }
+    }
+
+    /// The other seasons, nearest first and one at a time, once the one on screen is in.
+    private func fetchRest(from current: Item?) async {
+        guard let current, ready[current.id] != nil, let index = seasons.firstIndex(of: current) else { return }
+        for (_, season) in seasons.enumerated().sorted(by: { abs($0.offset - index) < abs($1.offset - index) }) where ready[season.id] == nil {
+            guard let episodes = try? await client.episodes(of: seriesID, season: season.id), !Task.isCancelled else { continue }
+            ready[season.id] = episodes
         }
     }
 
