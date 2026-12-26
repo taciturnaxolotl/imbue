@@ -1,3 +1,4 @@
+#if os(tvOS)
 import AVKit
 import AetherEngine
 import Combine
@@ -79,7 +80,6 @@ struct SystemPlayer: UIViewControllerRepresentable {
             super.init(nibName: nil, bundle: nil)
             modalPresentationStyle = .fullScreen
             delegate = self
-            #if os(tvOS)
             appliesPreferredDisplayCriteriaAutomatically = false
             track { $0.contextualActions = $0.skipActions() }
             track { $0.transportBarCustomMenuItems = $0.trackMenus() }
@@ -88,7 +88,6 @@ struct SystemPlayer: UIViewControllerRepresentable {
                     controller.leave()
                 }
             }
-            #endif
             engine.$currentAVPlayer.sink { [weak self] player in
                 self?.player = player
             }.store(in: &subscriptions)
@@ -126,13 +125,6 @@ struct SystemPlayer: UIViewControllerRepresentable {
             if isBeingDismissed, !leaving, !engine.pictureInPictureActive { onClose() }
         }
 
-        #if os(iOS)
-        func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ controller: AVPlayerViewController) -> Bool {
-            false
-        }
-        #endif
-
-        #if os(tvOS)
         /// Applies `update` now, and again each time the observable state it read changes.
         private func track(_ update: @escaping @MainActor (Controller) -> Void) {
             withObservationTracking { update(self) } onChange: { [weak self] in
@@ -169,7 +161,6 @@ struct SystemPlayer: UIViewControllerRepresentable {
             }
             return menus
         }
-        #endif
 
         func playerViewControllerWillStartPictureInPicture(_ controller: AVPlayerViewController) {
             engine.pictureInPictureActive = true
@@ -211,3 +202,4 @@ private struct LoadingCover: View {
         }
     }
 }
+#endif
