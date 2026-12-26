@@ -54,7 +54,10 @@ struct SeasonsAndEpisodes: View {
                         EpisodeList(episodes: episodes, next: next)
                     }
                 }
-                .frame(minHeight: ready[current.id] == nil ? max(height, 120) : 120, alignment: .top)
+                .frame(minHeight: 120)
+                // At its own height, so a spinner stays by the chips rather than halfway down the space held for it.
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: ready[current.id] == nil ? height : nil, alignment: .top)
                 .id(current.id)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
             }
@@ -66,8 +69,9 @@ struct SeasonsAndEpisodes: View {
     private func fetchRest(from current: Item?) async {
         guard let current, ready[current.id] != nil, let index = seasons.firstIndex(of: current) else { return }
         for (_, season) in seasons.enumerated().sorted(by: { abs($0.offset - index) < abs($1.offset - index) }) where ready[season.id] == nil {
-            guard let episodes = try? await client.episodes(of: seriesID, season: season.id), !Task.isCancelled else { continue }
-            ready[season.id] = episodes
+            let episodes = try? await client.episodes(of: seriesID, season: season.id)
+            guard !Task.isCancelled else { return }
+            if let episodes { ready[season.id] = episodes }
         }
     }
 
