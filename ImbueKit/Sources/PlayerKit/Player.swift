@@ -197,10 +197,13 @@ public final class Player {
     /// A seek asked for before the first frame, which the timeline shows until playback gets there.
     public private(set) var pendingSeek: TimeInterval?
 
-    /// Where playback stands; before the first frame, where it is about to start.
+    /// Where playback stands, or is about to: a load zeroes the engine's clock until its first frame, while a video
+    /// released in the background has no frame but keeps its clock.
     public var position: TimeInterval {
-        if engine.hasFirstFrameReadyForDisplay { return engine.clock.currentTime }
-        return pendingSeek ?? plan?.startPosition ?? item?.userData?.resumePosition ?? 0
+        let clock = engine.clock.currentTime
+        if engine.hasFirstFrameReadyForDisplay { return clock }
+        if let pendingSeek { return pendingSeek }
+        return clock > 0 ? clock : plan?.startPosition ?? item?.userData?.resumePosition ?? 0
     }
 
     /// Seeks, at any point: the engine keeps a seek made while it loads, and one made before the server
@@ -247,7 +250,7 @@ public final class Player {
     /// Asks the server for a new transcode with these tracks, picking up where playback is now.
     private func renegotiate(audio: MediaStream?, subtitle: MediaStream?) {
         guard let plan, let context = session?.context else { return }
-        let position = engine.clock.currentTime
+        let position = position
         let subtitle: SubtitleChoice = subtitle.map { .stream($0.index) } ?? .off
         run {
             try await self.start(context.client.renegotiate(plan, at: position, audio: audio?.index, subtitle: subtitle), context)
@@ -364,10 +367,8 @@ public final class Player {
     }
 
     private func state(isPaused: Bool? = nil) -> PlaybackReporter.State {
-        // Until playback starts the clock reads 0, and reporting that would lose the resume point.
-        let clock = engine.clock.currentTime
-        return PlaybackReporter.State(position: clock > 0 ? clock : position, isPaused: isPaused ?? (engine.state != .playing),
-                                      audio: audioStream, subtitle: subtitleStream)
+        PlaybackReporter.State(position: position, isPaused: isPaused ?? (engine.state != .playing),
+                               audio: audioStream, subtitle: subtitleStream)
     }
 
     private func options(for plan: PlaybackPlan, settings: PlayerSettings) -> LoadOptions {
