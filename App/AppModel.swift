@@ -356,7 +356,7 @@ final class AppModel {
     private func upNext(over segment: MediaSegment) -> Item? { segment.type == .outro ? upNext : nil }
 
     func skipTitle(for segment: MediaSegment) -> String {
-        upNext(over: segment) == nil ? segment.skipTitle : "Play Next Episode"
+        upNext(over: segment) == nil ? segment.skipTitle : "Next Episode"
     }
 
     /// Going to the next episode still plays out the end of this one, which is what has the server count it as watched.
