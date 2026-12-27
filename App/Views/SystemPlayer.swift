@@ -82,7 +82,12 @@ struct SystemPlayer: UIViewControllerRepresentable {
             delegate = self
             appliesPreferredDisplayCriteriaAutomatically = false
             track { $0.contextualActions = $0.skipActions() }
-            track { $0.transportBarCustomMenuItems = $0.trackMenus() }
+            track { controller in
+                let menus = controller.trackMenus()
+                controller.transportBarCustomMenuItems = menus
+                // AVKit lists what it finds in a transcode too, down to captions that aren't there; one menu is enough.
+                controller.allowedSubtitleOptionLanguages = menus.isEmpty ? nil : []
+            }
             track { controller in
                 if !controller.model.player.isActive, controller.presentingViewController != nil {
                     controller.leave()
@@ -103,7 +108,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
 
         override func viewDidLoad() {
             super.viewDidLoad()
-            let cover = UIHostingController(rootView: LoadingCover(engine: engine))
+            let cover = UIHostingController(rootView: PlayerCover(engine: engine).environment(model))
             cover.view.backgroundColor = .clear
             cover.view.frame = contentOverlayView?.bounds ?? .zero
             cover.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -152,11 +157,10 @@ struct SystemPlayer: UIViewControllerRepresentable {
             return [UIAction(title: model.skipTitle(for: segment), image: UIImage(systemName: "forward.end.fill")) { _ in model.skip(segment) }]
         }
 
-        /// AVKit's menus switch a direct play's tracks itself, but a transcode carries one audio track and only
-        /// the subtitles the server sent as files, so there the picks go through a renegotiation.
+        /// Our own menus where AVKit's can't switch tracks; picks go through the player, which renegotiates a transcode.
         private func trackMenus() -> [UIMenuElement] {
             let player = model.player
-            guard let plan = player.plan, plan.delivery != .directPlay else { return [] }
+            guard player.tracksAreOurs, let plan = player.plan else { return [] }
             func pick(_ title: String, _ on: Bool, _ select: @escaping () -> Void) -> UIAction {
                 UIAction(title: title, state: on ? .on : .off) { _ in select() }
             }
@@ -200,19 +204,24 @@ struct SystemPlayer: UIViewControllerRepresentable {
 
 /// A spinner over the picture until AVKit has a player to take over, since negotiating and probing
 /// can take a moment on a slow link. Steps aside as soon as `currentAVPlayer` exists so AVKit's own
-/// loading indicator never stacks with ours. After that it only speaks up while a picked subtitle loads.
-private struct LoadingCover: View {
+/// loading indicator never stacks with ours. After that it draws the subtitles when AVKit was given no
+/// tracks, and speaks up while a picked one loads.
+private struct PlayerCover: View {
+    @Environment(AppModel.self) private var model
     @ObservedObject var engine: AetherEngine
 
     var body: some View {
-        Group {
-            if engine.currentAVPlayer == nil && !engine.hasFirstFrameReadyForDisplay {
-                ProgressView().controlSize(.large).tint(.white)
+        ZStack(alignment: .bottom) {
+            // Holds the stack to the whole screen, whatever else is showing.
+            Color.clear
+            // The engine only hands over cues that AVPlayer isn't drawing itself.
+            if model.player.tracksAreOurs {
+                SubtitleOverlay(engine: engine, settings: model.settings).ignoresSafeArea()
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottom) {
-            if engine.isLoadingSubtitles { SubtitlesLoading().padding(.bottom, 60) }
+            if engine.currentAVPlayer == nil && !engine.hasFirstFrameReadyForDisplay {
+                ProgressView().controlSize(.large).tint(.white).frame(maxHeight: .infinity)
+            }
+            SubtitlesLoading(engine: engine).padding(.bottom, 60)
         }
     }
 }

@@ -16,16 +16,16 @@ struct PlayerChrome: View {
     var body: some View {
         ZStack {
             Scrim().opacity(visible ? 1 : 0)
-            if busy { ProgressView().controlSize(.large) }
+            if engine.isBusy { ProgressView().controlSize(.large) }
             #if os(iOS)
-            Transport(engine: engine, player: model.player, poke: poke).shown(visible && !busy)
+            Transport(engine: engine, player: model.player, poke: poke).shown(visible && !engine.isBusy)
             #endif
             VStack(spacing: PlayerMetrics.edge) {
                 #if os(iOS)
                 TopControls(opened: holdOpen, poke: poke, close: close).shown(visible)
                 #endif
                 Spacer()
-                if engine.isLoadingSubtitles { SubtitlesLoading() }
+                SubtitlesLoading(engine: engine)
                 SkipSegmentButton().frame(maxWidth: .infinity, alignment: .trailing)
                 bottomBar.shown(visible)
             }
@@ -35,14 +35,6 @@ struct PlayerChrome: View {
         .tint(.white)
         .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.25), value: visible)
-    }
-
-    /// Until the first frame the spinner covers the wait for the server as well as the engine's load.
-    private var busy: Bool {
-        switch engine.playbackPhase {
-        case .loading, .seeking, .rebuffering, .stalled: true
-        default: !engine.hasFirstFrameReadyForDisplay
-        }
     }
 
     private var bottomBar: some View {
@@ -68,14 +60,29 @@ struct PlayerChrome: View {
     }
 }
 
+extension AetherEngine {
+    /// A spinner is up. Until the first frame it covers the wait for the server as well as the engine's load.
+    var isBusy: Bool {
+        switch playbackPhase {
+        case .loading, .seeking, .rebuffering, .stalled: true
+        default: !hasFirstFrameReadyForDisplay
+        }
+    }
+}
+
 /// Says a picked track is on its way: the server can take minutes to pull one out of a big file the first time.
+/// Quiet while a spinner is up, which already says to wait.
 struct SubtitlesLoading: View {
+    @ObservedObject var engine: AetherEngine
+
     var body: some View {
-        Label("Loading subtitles…", systemImage: "captions.bubble")
-            .font(.subheadline)
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.8), radius: 3)
-            .allowsHitTesting(false)
+        if engine.isLoadingSubtitles, !engine.isBusy {
+            Label("Loading subtitles…", systemImage: "captions.bubble")
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.8), radius: 3)
+                .allowsHitTesting(false)
+        }
     }
 }
 

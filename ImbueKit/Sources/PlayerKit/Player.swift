@@ -50,6 +50,10 @@ public final class Player {
     public private(set) var skippableSegment: MediaSegment?
     /// Where a video released in the background was put back, until it plays again.
     public private(set) var restoredPosition: TimeInterval?
+    #if os(tvOS)
+    /// AVKit can't list or switch the tracks: a server stream, or a direct play whose HDR master the TV refused.
+    public private(set) var tracksAreOurs = false
+    #endif
     /// Called with every report, the last included, for keeping the spot on this device too.
     @ObservationIgnored public var onProgress: (@MainActor (Item, TimeInterval, JellyfinClient) -> Void)?
     @ObservationIgnored public var onSessionEnded: (@MainActor (EndedSession) -> Void)?
@@ -126,6 +130,20 @@ public final class Player {
         engine.seekEvents.sink { [weak self] event in
             if case .landed = event.outcome { self?.reportProgress() }
         }.store(in: &subscriptions)
+
+        #if os(tvOS)
+        engine.$videoRoute.combineLatest(engine.$currentAVPlayer, engine.$nativeSubtitleRenditionsServed)
+            .map { route, player, served in route == .remoteBypass || (route == .loopback && player != nil && !served) }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] ours in
+                guard let self else { return }
+                tracksAreOurs = ours
+                EngineLog.emit("[imbue] track menus are \(ours ? "ours" : "AVKit's")", category: .engine)
+                // Both ways, since a reload passes through having no tracks on its way to having them.
+                if engine.videoRoute == .loopback { engine.setNativeSubtitleRendering(!ours) }
+            }.store(in: &subscriptions)
+        #endif
 
         #if canImport(UIKit)
         // A paused video the background policy released comes back paused, ready to play, rather than
@@ -314,7 +332,7 @@ public final class Player {
         }
         #if os(tvOS)
         // AVKit draws the subtitle on tvOS's native player; on remoteBypass AVPlayer already owns the selection.
-        if engine.videoRoute != .remoteBypass { engine.setNativeSubtitleRendering(true) }
+        if engine.videoRoute != .remoteBypass { engine.setNativeSubtitleRendering(engine.nativeSubtitleRenditionsServed) }
         #endif
         let reporter = PlaybackReporter(client: context.client, plan: plan, after: lastReports, start: state()) { [weak self] in self?.state() }
         update { $0.reporter = reporter }
