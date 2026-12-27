@@ -9,7 +9,6 @@ import UIKit
 /// A session as it ends, before the server has heard of it.
 public struct EndedSession: Sendable {
     public let item: Item
-    public let client: JellyfinClient
     public let position: TimeInterval
     /// Finishes once the last report is sent: whether the server got it, false when it was unreachable.
     public let reported: Task<Bool, Never>
@@ -51,6 +50,8 @@ public final class Player {
     public private(set) var skippableSegment: MediaSegment?
     /// Where a video released in the background was put back, until it plays again.
     public private(set) var restoredPosition: TimeInterval?
+    /// Called with every report, the last included, for keeping the spot on this device too.
+    @ObservationIgnored public var onProgress: (@MainActor (Item, TimeInterval, JellyfinClient) -> Void)?
     @ObservationIgnored public var onSessionEnded: (@MainActor (EndedSession) -> Void)?
     /// Takes the place of stopping when an item whose credits were skipped reaches its end.
     @ObservationIgnored public var onCreditsSkipped: (@MainActor () -> Void)?
@@ -365,16 +366,19 @@ public final class Player {
         let last = state()
         let drain = reporter.stop(last)
         lastReports = drain
-        onSessionEnded?(EndedSession(item: session.plan.item, client: session.context.client, position: last.position, reported: drain))
+        onSessionEnded?(EndedSession(item: session.plan.item, position: last.position, reported: drain))
     }
 
     private func reportProgress(isPaused: Bool? = nil) {
-        session?.reporter?.progress(state(isPaused: isPaused))
+        guard let reporter = session?.reporter else { return }
+        reporter.progress(state(isPaused: isPaused))
     }
 
+    /// Where playback stands, for a report, which `onProgress` hears of too.
     private func state(isPaused: Bool? = nil) -> PlaybackReporter.State {
-        PlaybackReporter.State(position: position, isPaused: isPaused ?? (engine.state != .playing),
-                               audio: audioStream, subtitle: subtitleStream)
+        if let session { onProgress?(session.plan.item, position, session.context.client) }
+        return PlaybackReporter.State(position: position, isPaused: isPaused ?? (engine.state != .playing),
+                                      audio: audioStream, subtitle: subtitleStream)
     }
 
     private func options(for plan: PlaybackPlan, settings: PlayerSettings) -> LoadOptions {

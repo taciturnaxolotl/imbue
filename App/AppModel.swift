@@ -61,6 +61,9 @@ final class AppModel {
         } catch {
             fatalError("AetherEngine failed to start: \(error)")
         }
+        player.onProgress = { [weak self] item, position, client in
+            self?.resumePoints.left(item, at: position, account: client.session.accountID)
+        }
         player.onSessionEnded = { [weak self] ended in self?.sessionEnded(ended) }
         player.onCreditsSkipped = { [weak self] in self?.playUpNext() }
         sessions = Keychain.sessions
@@ -336,9 +339,8 @@ final class AppModel {
         }
     }
 
-    /// Remembers the spot at once, then refetches watch state when the server has it, or keeps it for later when offline.
+    /// Refetches watch state when the server has it, or keeps it for later when offline.
     private func sessionEnded(_ ended: EndedSession) {
-        resumePoints.left(ended.item, at: ended.position, account: ended.client.session.accountID)
         Task {
             let reported = await ended.reported.value
             EngineLog.emit("[imbue] session ended: \(ended.item.name) at \(Int(ended.position))s, reported \(reported)", category: .engine)
