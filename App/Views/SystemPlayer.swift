@@ -91,6 +91,12 @@ struct SystemPlayer: UIViewControllerRepresentable {
             engine.$currentAVPlayer.sink { [weak self] player in
                 self?.player = player
             }.store(in: &subscriptions)
+            // AVKit's scrubber fell to 0 with the released video; attached afresh, it reads the restored one's position.
+            engine.$hasFirstFrameReadyForDisplay.removeDuplicates().filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in
+                guard let self, self.model.player.restoredPosition != nil else { return }
+                self.player = nil
+                self.player = self.engine.currentAVPlayer
+            }.store(in: &subscriptions)
         }
 
         required init?(coder: NSCoder) { fatalError() }
@@ -123,6 +129,14 @@ struct SystemPlayer: UIViewControllerRepresentable {
             super.viewDidDisappear(animated)
             // PiP also takes the controller off screen; only the viewer's close ends playback.
             if isBeingDismissed, !leaving, !engine.pictureInPictureActive { onClose() }
+        }
+
+        /// Play from a paused scrubber seeks to it, so one still at 0 after a restore would start the video over.
+        func playerViewController(_ controller: AVPlayerViewController, timeToSeekAfterUserNavigatedFrom oldTime: CMTime, to targetTime: CMTime) -> CMTime {
+            let restored = model.player.restoredPosition
+            EngineLog.emit("[imbue] navigated \(oldTime.seconds)s to \(targetTime.seconds)s, restored at \(restored ?? -1)s", category: .engine)
+            guard let restored, targetTime.seconds < 1 else { return targetTime }
+            return CMTime(seconds: restored, preferredTimescale: 600)
         }
 
         /// Applies `update` now, and again each time the observable state it read changes.

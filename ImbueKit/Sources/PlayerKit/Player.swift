@@ -49,6 +49,8 @@ public final class Player {
     public private(set) var error: String?
     /// The skippable segment under the playhead, if any.
     public private(set) var skippableSegment: MediaSegment?
+    /// Where a video released in the background was put back, until it plays again.
+    public private(set) var restoredPosition: TimeInterval?
     @ObservationIgnored public var onSessionEnded: (@MainActor (EndedSession) -> Void)?
     /// Takes the place of stopping when an item whose credits were skipped reaches its end.
     @ObservationIgnored public var onCreditsSkipped: (@MainActor () -> Void)?
@@ -103,6 +105,7 @@ public final class Player {
             Task { @MainActor [weak self] in self?.pendingSeek = nil }
         }.store(in: &subscriptions)
         engine.$state.removeDuplicates().sink { [weak self] state in
+            if state == .playing { self?.restoredPosition = nil }
             switch state {
             case .playing, .paused: self?.reportProgress(isPaused: state == .paused)
             case .ended, .error:
@@ -202,7 +205,7 @@ public final class Player {
     public var position: TimeInterval {
         let clock = engine.clock.currentTime
         if engine.hasFirstFrameReadyForDisplay { return clock }
-        if let pendingSeek { return pendingSeek }
+        if let pending = pendingSeek ?? restoredPosition { return pending }
         return clock > 0 ? clock : plan?.startPosition ?? item?.userData?.resumePosition ?? 0
     }
 
@@ -239,6 +242,7 @@ public final class Player {
         endReporting()
         phase = .idle
         skippableSegment = nil
+        restoredPosition = nil
         engine.stop()
         return lastReports
     }
@@ -259,6 +263,8 @@ public final class Player {
 
     private func restoreAfterBackground() {
         guard plan != nil, load == nil, engine.needsForegroundVideoRestore else { return }
+        restoredPosition = position
+        EngineLog.emit("[imbue] restoring at \(Int(position))s", category: .engine)
         run { try await self.engine.reloadAtCurrentPosition { $0.autoplay = false } }
     }
 
