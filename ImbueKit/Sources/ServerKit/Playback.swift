@@ -270,7 +270,7 @@ extension JellyfinClient {
     func measureBandwidth() async throws -> Double {
         func probe(_ bytes: Int) async throws -> Double {
             let start = ContinuousClock.now
-            let data = try await transport.send("GET", "Playback/BitrateTest", query: ["size": String(bytes)])
+            let data = try await transport.send("GET", "Playback/BitrateTest", query: ["size": String(bytes)], cached: false)
             let seconds = (ContinuousClock.now - start) / .seconds(1)
             return Double(data.count * 8) / max(seconds, 0.001)
         }
@@ -286,6 +286,11 @@ extension JellyfinClient {
         case .stop: "Sessions/Playing/Stopped"
         }
         try await transport.send("POST", path, body: progress)
+    }
+
+    /// Keeps a paused transcode going, which the server otherwise ends within a minute, without reporting a position.
+    public func keepTranscode(_ playSessionID: String) async throws {
+        try await transport.send("POST", "Sessions/Playing/Ping", query: ["playSessionId": playSessionID])
     }
 }
 

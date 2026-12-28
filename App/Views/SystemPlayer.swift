@@ -15,14 +15,15 @@ struct SystemPlayer: UIViewControllerRepresentable {
     @Environment(AppModel.self) private var model
     let engine: AetherEngine
     let isActive: Bool
+    @Binding var speed: Float
     let onClose: () -> Void
 
     func makeUIViewController(context: Context) -> Presenter {
-        Presenter(controller: Controller(engine: engine, model: model, onClose: onClose))
+        Presenter(controller: Controller(engine: engine, model: model, speed: $speed, onClose: onClose))
     }
 
     func updateUIViewController(_ presenter: Presenter, context: Context) {
-        presenter.setActive(isActive)
+        presenter.isActive = isActive
     }
 
     final class Presenter: UIViewController {
@@ -30,6 +31,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
         /// Set only when a present had to wait for the window; a later appearance (such as the one
         /// after AVKit's own swipe-to-dismiss) must not bring the player back.
         private var presentPending = false
+        var isActive = false { didSet { update() } }
 
         init(controller: Controller) {
             self.controller = controller
@@ -44,8 +46,11 @@ struct SystemPlayer: UIViewControllerRepresentable {
             if presentPending { present() }
         }
 
-        func setActive(_ active: Bool) {
-            if active { present() } else {
+        /// Brings the screen in line with `isActive`. A PiP window keeps it away, and calls this again once it is gone.
+        func update() {
+            if isActive {
+                if !controller.engine.pictureInPictureActive { present() }
+            } else {
                 presentPending = false
                 if controller.presentingViewController != nil { controller.leave() }
             }
@@ -66,16 +71,20 @@ struct SystemPlayer: UIViewControllerRepresentable {
     }
 
     final class Controller: AVPlayerViewController, @preconcurrency AVPlayerViewControllerDelegate {
-        private let engine: AetherEngine
+        let engine: AetherEngine
         private let model: AppModel
+        private let speed: Binding<Float>
         private let onClose: () -> Void
         weak var presenter: Presenter?
         private var leaving = false
+        /// The player the PiP window opened on. The engine keeps one across a playback's reloads and builds another for the next.
+        private weak var windowed: AVPlayer?
         private var subscriptions: Set<AnyCancellable> = []
 
-        init(engine: AetherEngine, model: AppModel, onClose: @escaping () -> Void) {
+        init(engine: AetherEngine, model: AppModel, speed: Binding<Float>, onClose: @escaping () -> Void) {
             self.engine = engine
             self.model = model
+            self.speed = speed
             self.onClose = onClose
             super.init(nibName: nil, bundle: nil)
             modalPresentationStyle = .fullScreen
@@ -83,10 +92,9 @@ struct SystemPlayer: UIViewControllerRepresentable {
             appliesPreferredDisplayCriteriaAutomatically = false
             track { $0.contextualActions = $0.skipActions() }
             track { controller in
-                let menus = controller.trackMenus()
-                controller.transportBarCustomMenuItems = menus
-                // AVKit lists what it finds in a transcode too, down to captions that aren't there; one menu is enough.
-                controller.allowedSubtitleOptionLanguages = menus.isEmpty ? nil : []
+                controller.transportBarCustomMenuItems = controller.trackMenus()
+                // AVKit lists what it finds in a transcode too, down to captions that aren't there, even when we have none to offer.
+                controller.allowedSubtitleOptionLanguages = controller.model.player.tracksAreOurs ? [] : nil
             }
             track { controller in
                 if !controller.model.player.isActive, controller.presentingViewController != nil {
@@ -96,6 +104,17 @@ struct SystemPlayer: UIViewControllerRepresentable {
             engine.$currentAVPlayer.sink { [weak self] player in
                 self?.player = player
             }.store(in: &subscriptions)
+            // AVKit's speed menu only writes `defaultRate`, which a load writes too, but never with a picture up.
+            // The engine is told as well, or its next load would go back to the speed it last knew.
+            engine.$currentAVPlayer
+                .map { $0.publisher.flatMap { $0.publisher(for: \.defaultRate, options: .new) } }
+                .switchToLatest()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] rate in
+                    guard let self, self.engine.hasFirstFrameReadyForDisplay, rate != self.speed.wrappedValue else { return }
+                    self.speed.wrappedValue = rate
+                    self.engine.setRate(rate)
+                }.store(in: &subscriptions)
             // AVKit's scrubber fell to 0 with the released video; attached afresh, it reads the restored one's position.
             engine.$hasFirstFrameReadyForDisplay.removeDuplicates().filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in
                 guard let self, self.model.player.restoredPosition != nil else { return }
@@ -181,22 +200,26 @@ struct SystemPlayer: UIViewControllerRepresentable {
         }
 
         func playerViewControllerWillStartPictureInPicture(_ controller: AVPlayerViewController) {
+            windowed = engine.currentAVPlayer
             engine.pictureInPictureActive = true
         }
 
         func playerViewControllerDidStopPictureInPicture(_ controller: AVPlayerViewController) {
             engine.pictureInPictureActive = false
-            // Closed from the PiP window itself, without coming back to the full screen.
-            if presentingViewController == nil { onClose() }
+            guard presentingViewController == nil else { return }
+            // Closed from the PiP window itself, unless its playback had already gone and taken the window with it:
+            // then whatever plays now was waiting for the screen.
+            if let windowed, windowed === engine.currentAVPlayer { onClose() } else { presenter?.update() }
         }
 
         func playerViewController(_ controller: AVPlayerViewController, failedToStartPictureInPictureWithError error: any Error) {
             engine.pictureInPictureActive = false
+            presenter?.update()
         }
 
         func playerViewController(_ controller: AVPlayerViewController,
                                   restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
-            guard let presenter else { return completion(false) }
+            guard let presenter, presenter.isActive else { return completion(false) }
             presenter.present { completion(true) }
         }
     }

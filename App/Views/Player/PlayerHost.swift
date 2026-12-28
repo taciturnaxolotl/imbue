@@ -11,6 +11,9 @@ struct PlayerHost: View {
     @State private var speed: Float = 1
     #if os(iOS)
     @State private var pip = PictureInPicture()
+    #else
+    /// The last real route was the software one. A reload passes through no route at all, which must not swap the players.
+    @State private var software = false
     #endif
 
     var body: some View {
@@ -53,9 +56,13 @@ struct PlayerHost: View {
     #else
     private var presenter: some View {
         let playing = model.player.isActive
-        return SystemPlayer(engine: engine, isActive: playing && engine.videoRoute != .software) { model.stopPlayback() }
+        return SystemPlayer(engine: engine, isActive: playing && !software, speed: $speed) { model.stopPlayback() }
             .frame(width: 0, height: 0)
-            .fullScreenCover(isPresented: Binding(get: { playing && engine.videoRoute == .software },
+            .onChange(of: engine.videoRoute) { _, route in
+                if route != .none { software = route == .software }
+            }
+            .onChange(of: playing) { if !playing { software = false } }
+            .fullScreenCover(isPresented: Binding(get: { playing && software },
                                                   set: { if !$0 { model.stopPlayback() } })) {
                 CustomPlayer(speed: $speed, close: model.stopPlayback).environment(model)
             }

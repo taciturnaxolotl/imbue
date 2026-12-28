@@ -44,7 +44,7 @@ struct PlayerChrome: View {
                 Spacer()
                 PlayerMenus(player: model.player, speed: $speed, opened: holdOpen)
             }
-            Timeline(engine: engine, clock: engine.clock, poke: poke)
+            Timeline(engine: engine, clock: engine.clock, poke: poke, holdOpen: holdOpen)
         }
     }
 

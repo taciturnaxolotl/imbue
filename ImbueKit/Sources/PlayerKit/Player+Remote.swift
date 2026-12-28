@@ -7,8 +7,8 @@ extension Player {
         guard isActive else { return }
         switch command {
         case .stop: stop()
-        case .pause: if engine.state == .playing { engine.togglePlayPause() }
-        case .unpause: if engine.state == .paused { engine.togglePlayPause() }
+        case .pause: engine.pause()
+        case .unpause: engine.play()
         case .playPause: engine.togglePlayPause()
         case .seek: if let seekPosition { Task { await seek(to: seekPosition) } }
         case .rewind: skip(by: -10)

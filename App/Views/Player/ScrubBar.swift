@@ -69,7 +69,7 @@ struct ScrubBar: View {
     private static func clamped(_ fraction: Double) -> Double { min(max(fraction, 0), 1) }
 }
 
-/// Time played and time left, under a scrub bar.
+/// Time played and time left, under a scrub bar; only the first when the duration isn't known.
 struct ScrubTimes: View {
     let position: Double
     let duration: Double
@@ -78,7 +78,7 @@ struct ScrubTimes: View {
         HStack {
             Text(formatClock(position, padsHours: false))
             Spacer()
-            Text("-" + formatClock(max(0, duration - position), padsHours: false))
+            if duration > 0 { Text("-" + formatClock(max(0, duration - position), padsHours: false)) }
         }
         .font(.caption.monospacedDigit().weight(.medium))
     }

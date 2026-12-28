@@ -60,7 +60,11 @@ final class PictureInPicture: NSObject, @preconcurrency AVPictureInPictureContro
         let next: AnyObject? = software ?? layer
         guard next !== source else { return }
         source = next
-        if controller != nil { ended() }
+        if controller != nil {
+            // The viewer didn't close this window, so what plays now needs its screen back. Before `ended`, which reads as a close while it is away.
+            hidesPlayer = false
+            ended()
+        }
         controller = software?.makePictureInPictureController() ?? layer.flatMap(AVPictureInPictureController.init(playerLayer:))
         controller?.delegate = self
         controller?.canStartPictureInPictureAutomaticallyFromInline = true

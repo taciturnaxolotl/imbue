@@ -9,6 +9,7 @@ import UIKit
 /// A session as it ends, before the server has heard of it.
 public struct EndedSession: Sendable {
     public let item: Item
+    public let client: JellyfinClient
     public let position: TimeInterval
     /// Finishes once the last report is sent: whether the server got it, false when it was unreachable.
     public let reported: Task<Bool, Never>
@@ -54,12 +55,17 @@ public final class Player {
     /// AVKit can't list or switch the tracks: a server stream, or a direct play whose HDR master the TV refused.
     public private(set) var tracksAreOurs = false
     #endif
-    /// Called with every report, the last included, for keeping the spot on this device too.
+    /// Called whenever there is something new to report, for keeping the spot on this device too.
     @ObservationIgnored public var onProgress: (@MainActor (Item, TimeInterval, JellyfinClient) -> Void)?
     @ObservationIgnored public var onSessionEnded: (@MainActor (EndedSession) -> Void)?
     /// Takes the place of stopping when an item whose credits were skipped reaches its end.
     @ObservationIgnored public var onCreditsSkipped: (@MainActor () -> Void)?
-    @ObservationIgnored private var creditsSkipped = false
+    /// The credits were skipped and the viewer hasn't gone back since.
+    @ObservationIgnored public private(set) var creditsSkipped = false {
+        didSet { if !creditsSkipped { finishedAt = nil } }
+    }
+    /// The item's end, once skipped to: where its session ends, wherever the picture stands by then.
+    @ObservationIgnored private var finishedAt: TimeInterval?
 
     /// The load in flight, nil once it lands: a first play, a renegotiation or a foreground restore. Each replaces the last.
     @ObservationIgnored private var load: Task<Void, Never>?
@@ -68,6 +74,10 @@ public final class Player {
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
     /// The clock's last reading, to tell entering a segment forwards from seeking back into it.
     @ObservationIgnored private var playhead: TimeInterval = 0
+    /// The last position known to be right, for while a load has the engine's clock at zero.
+    @ObservationIgnored private var lastPosition: TimeInterval?
+    /// Paused last, rather than played, whatever load or seek the engine is busy with since.
+    @ObservationIgnored private var isPaused = false
     /// The segments of this item automatic skipping has had its one go at.
     @ObservationIgnored private var autoSkipped: Set<MediaSegment.ID> = []
 
@@ -111,14 +121,13 @@ public final class Player {
         }.store(in: &subscriptions)
         engine.$state.removeDuplicates().sink { [weak self] state in
             if state == .playing { self?.restoredPosition = nil }
+            if [.playing, .paused].contains(state) { self?.isPaused = state == .paused }
             switch state {
             case .playing, .paused: self?.reportProgress(isPaused: state == .paused)
             case .ended, .error:
                 Task { @MainActor [weak self] in
-                    guard let self, plan != nil, self.load == nil else { return }
-                    if case .error(let message) = state { return fail(message) }
-                    guard creditsSkipped, let onCreditsSkipped else { stop(); return }
-                    onCreditsSkipped()
+                    guard let self, self.load == nil else { return }
+                    settle(state)
                 }
             default: break
             }
@@ -164,6 +173,8 @@ public final class Player {
         }.store(in: &subscriptions)
         engine.$activeSubtitleTrackIndex.removeDuplicates().dropFirst().sink { [weak self] id in
             guard let self, let plan, subtitleStream.flatMap(plan.route) != .renegotiate else { return }
+            // A load clears the selection before restoring it, as does being released in the background.
+            guard id != nil || (load == nil && !engine.needsForegroundVideoRestore) else { return }
             update { $0.subtitle = id.flatMap { plan.stream(.subtitle, engineID: $0) } }
             reportProgress()
         }.store(in: &subscriptions)
@@ -172,21 +183,24 @@ public final class Player {
     /// Ends whatever played, then negotiates a plan for the item and starts it. Playback resumes from the
     /// item's own resume point (PlaybackInfo carries none) unless `position` overrides it; 0 starts over.
     public func play(_ item: Item, from position: TimeInterval? = nil, client: JellyfinClient, settings: PlayerSettings) {
-        begin(item, client: client, settings: settings) {
+        begin(item, from: position ?? item.userData?.resumePosition, client: client, settings: settings) {
             try await client.playbackPlan(PlaybackRequest(item: item, startPosition: position), quality: settings.streamingQuality)
         }
     }
 
     /// Plays a plan made without asking the server, such as a downloaded file's. It reports like any other.
     public func play(_ plan: PlaybackPlan, client: JellyfinClient, settings: PlayerSettings) {
-        begin(plan.item, client: client, settings: settings) { plan }
+        begin(plan.item, from: plan.startPosition, client: client, settings: settings) { plan }
     }
 
-    private func begin(_ item: Item, client: JellyfinClient, settings: PlayerSettings, plan: @escaping @MainActor () async throws -> PlaybackPlan) {
+    private func begin(_ item: Item, from position: TimeInterval?, client: JellyfinClient, settings: PlayerSettings,
+                       plan: @escaping @MainActor () async throws -> PlaybackPlan) {
         EngineLog.emit("[imbue] play requested: \(item.name)", category: .engine)
         stop()
         error = nil
         playhead = 0
+        lastPosition = position
+        isPaused = false
         autoSkipped = []
         creditsSkipped = false
         pendingSeek = nil
@@ -213,19 +227,16 @@ public final class Player {
             engine.selectSubtitleTrack(index: id)
         } else {
             engine.clearSubtitle()
+            update { $0.subtitle = nil }
         }
     }
 
     /// A seek asked for before the first frame, which the timeline shows until playback gets there.
     public private(set) var pendingSeek: TimeInterval?
 
-    /// Where playback stands, or is about to: a load zeroes the engine's clock until its first frame, while a video
-    /// released in the background has no frame but keeps its clock.
+    /// Where playback stands, or is about to: any load, the engine's own included, zeroes its clock until the first frame.
     public var position: TimeInterval {
-        let clock = engine.clock.currentTime
-        if engine.hasFirstFrameReadyForDisplay { return clock }
-        if let pending = pendingSeek ?? restoredPosition { return pending }
-        return clock > 0 ? clock : plan?.startPosition ?? item?.userData?.resumePosition ?? 0
+        engine.hasFirstFrameReadyForDisplay ? engine.clock.currentTime : pendingSeek ?? lastPosition ?? 0
     }
 
     /// Seeks, at any point: the engine keeps a seek made while it loads, and one made before the server
@@ -246,10 +257,32 @@ public final class Player {
     /// Seeks to the end of the segment under the playhead, or with `toEnd` past everything after it too.
     public func skipSegment(toEnd: Bool = false) {
         guard let segment = skippableSegment else { return }
-        if segment.type == .outro { creditsSkipped = true }
         let end = engine.duration > 0 ? engine.duration : segment.end
+        if segment.type == .outro {
+            creditsSkipped = true
+            // Nothing left to see. Seeking there instead parks a paused video on its last frame.
+            if session?.reporter != nil, toEnd || segment.end >= end - 1 {
+                finishedAt = end
+                return finish()
+            }
+        }
         let target = toEnd ? end : min(segment.end, end)
         Task { await engine.seek(to: target) }
+    }
+
+    /// The item reached its end.
+    private func finish() {
+        if creditsSkipped, let onCreditsSkipped { onCreditsSkipped() } else { stop() }
+    }
+
+    /// Acts on an engine that ended or failed; one that did so during a load is asked again once the load is over.
+    private func settle(_ state: PlaybackState) {
+        guard plan != nil else { return }
+        switch state {
+        case .ended: finish()
+        case .error(let message): fail(message)
+        default: break
+        }
     }
 
     /// Ends playback, including one still negotiating, telling the server where the viewer stopped.
@@ -273,10 +306,18 @@ public final class Player {
     /// Asks the server for a new transcode with these tracks, picking up where playback is now.
     private func renegotiate(audio: MediaStream?, subtitle: MediaStream?) {
         guard let plan, let context = session?.context else { return }
-        let position = position
         let subtitle: SubtitleChoice = subtitle.map { .stream($0.index) } ?? .off
         run {
-            try await self.start(context.client.renegotiate(plan, at: position, audio: audio?.index, subtitle: subtitle), context)
+            let next: PlaybackPlan
+            do {
+                next = try await context.client.renegotiate(plan, at: self.position, audio: audio?.index, subtitle: subtitle)
+            } catch {
+                // What was playing still is, with the tracks it had, unless this replaced a load that never finished.
+                if self.engine.state == .idle { throw error }
+                EngineLog.emit("[imbue] track change refused: \(error.localizedDescription)", category: .engine)
+                return
+            }
+            try await self.start(next, context, paused: self.isPaused)
         }
     }
 
@@ -284,7 +325,37 @@ public final class Player {
         guard plan != nil, load == nil, engine.needsForegroundVideoRestore else { return }
         restoredPosition = position
         EngineLog.emit("[imbue] restoring at \(Int(position))s", category: .engine)
-        run { try await self.engine.reloadAtCurrentPosition { $0.autoplay = false } }
+        run {
+            // The network can take a moment to come back after sleep.
+            for (attempt, delay) in [2, 5, 10, 0].enumerated() {
+                do {
+                    if attempt == 0 {
+                        _ = try await self.engine.reloadAtCurrentPosition { $0.autoplay = false }
+                    } else {
+                        // A failed reload leaves the engine without its place or tracks, so these go by ours.
+                        guard let session = self.session else { return }
+                        try await self.open(session.plan, session.context, audio: session.audio, subtitle: session.subtitle,
+                                            at: self.position, paused: true)
+                    }
+                    return try await self.loaded()
+                } catch {
+                    try Task.checkCancellation()
+                    guard delay > 0 else { throw error }
+                    EngineLog.emit("[imbue] restore failed, trying again: \(error.localizedDescription)", category: .engine)
+                    try await Task.sleep(for: .seconds(delay))
+                }
+            }
+        }
+    }
+
+    private struct LoadFailure: LocalizedError {
+        let errorDescription: String?
+    }
+
+    /// Waits out a load that goes on after the engine's call returns, as a server stream's does, and throws if it fails.
+    private func loaded() async throws {
+        while engine.state == .loading { try await Task.sleep(for: .milliseconds(200)) }
+        if case .error(let message) = engine.state { throw LoadFailure(errorDescription: message) }
     }
 
     /// Runs `work` as the one load, replacing any in flight.
@@ -294,7 +365,9 @@ public final class Player {
         load = Task {
             do {
                 try await work()
-                if !Task.isCancelled { load = nil }
+                guard !Task.isCancelled else { return }
+                load = nil
+                settle(engine.state)
             } catch {
                 guard !Task.isCancelled else { return }
                 load = nil
@@ -304,38 +377,47 @@ public final class Player {
         }
     }
 
-    private func start(_ plan: PlaybackPlan, _ context: Context) async throws {
+    private func start(_ plan: PlaybackPlan, _ context: Context, paused: Bool = false) async throws {
         try Task.checkCancellation()
         let sameItem = self.plan?.item.id == plan.item.id
+        // A renegotiation's video played on while the server answered, and either may have been sought meanwhile.
+        let start = pendingSeek ?? (sameItem ? position : plan.startPosition)
         endReporting()
+        lastPosition = start
         phase = .playing(Session(plan: plan, context: context, audio: plan.audioStream, subtitle: plan.subtitleStream))
         // A renegotiation keeps the item, and with it the Now Playing identity already staged.
         if !sameItem { stageNowPlaying(plan.item, client: context.client) }
 
         let segments = plan.segments.map { "\($0.type.rawValue) \(Int($0.start))-\(Int($0.end))s" }
-        EngineLog.emit("[imbue] loading \(plan.delivery) at \(plan.startPosition ?? 0)s, segments \(segments)", category: .engine)
+        EngineLog.emit("[imbue] loading \(plan.delivery) at \(start ?? 0)s, segments \(segments)", category: .engine)
         // Holds the old picture across a renegotiation instead of flashing black.
         if sameItem { engine.prepareForItemReplacement() }
-        try await engine.load(
-            url: plan.streamURL,
-            startPosition: plan.startPosition,
-            options: options(for: plan, settings: context.settings),
-            audioSourceStreamIndex: plan.audioStream.flatMap(plan.engineTrackID).map(Int32.init)
-        )
+        try await open(plan, context, audio: plan.audioStream, subtitle: plan.subtitleStream, at: start, paused: paused)
         try Task.checkCancellation()
-        // A seek made while the server was still answering had no load to keep it.
-        if let target = pendingSeek, !engine.hasFirstFrameReadyForDisplay { await engine.seek(to: target) }
-        // The engine doesn't apply `initialSubtitleTrackID` on this route. The plan's pick, as the load cleared the session's.
-        if engine.videoRoute == .remoteBypass, engine.activeSubtitleTrackIndex == nil,
-           let id = plan.subtitleStream.flatMap(plan.engineTrackID) {
-            engine.selectSubtitleTrack(index: id)
+        let client = context.client
+        let reporter = PlaybackReporter(plan: plan, after: lastReports, start: state()) { try await client.report($0, $1) } beat: { [weak self] in
+            self?.beat()
+        }
+        update { $0.reporter = reporter }
+    }
+
+    private func open(_ plan: PlaybackPlan, _ context: Context, audio: MediaStream?, subtitle: MediaStream?,
+                      at position: TimeInterval?, paused: Bool) async throws {
+        let subtitleID = subtitle.flatMap(plan.engineTrackID)
+        var options = options(for: plan, settings: context.settings)
+        options.initialSubtitleTrackID = subtitleID
+        options.autoplay = !paused
+        try await engine.load(url: plan.streamURL, startPosition: position, options: options,
+                              audioSourceStreamIndex: audio.flatMap(plan.engineTrackID).map(Int32.init))
+        try Task.checkCancellation()
+        // The engine doesn't apply `initialSubtitleTrackID` on this route.
+        if engine.videoRoute == .remoteBypass, engine.activeSubtitleTrackIndex == nil, let subtitleID {
+            engine.selectSubtitleTrack(index: subtitleID)
         }
         #if os(tvOS)
         // AVKit draws the subtitle on tvOS's native player; on remoteBypass AVPlayer already owns the selection.
         if engine.videoRoute != .remoteBypass { engine.setNativeSubtitleRendering(engine.nativeSubtitleRenditionsServed) }
         #endif
-        let reporter = PlaybackReporter(client: context.client, plan: plan, after: lastReports, start: state()) { [weak self] in self?.state() }
-        update { $0.reporter = reporter }
     }
 
     /// Follows the playhead into and out of segments, skipping on entry when the viewer chose automatic skipping.
@@ -343,14 +425,18 @@ public final class Player {
     private func follow(_ time: TimeInterval) {
         guard engine.hasFirstFrameReadyForDisplay else { return }
         let forward = time >= playhead
+        // Back into the item after its credits were skipped, by whatever scrubber: it is still being watched.
+        if time < playhead - 2 { creditsSkipped = false }
         playhead = time
+        lastPosition = time
         let segment = plan?.segment(at: time)
         guard segment != skippableSegment else { return }
         skippableSegment = segment
         // Entering backwards uses up the segment's one go too, so a segment the viewer went back to stays.
         guard let segment, session?.context.settings.segmentSkipping == .automatic,
               autoSkipped.insert(segment.id).inserted, forward else { return }
-        skipSegment()
+        // Outside the clock's own change, since skipping can end playback.
+        Task { if skippableSegment == segment { skipSegment() } }
     }
 
     private func update(_ change: (inout Session) -> Void) {
@@ -381,22 +467,31 @@ public final class Player {
     private func endReporting() {
         guard let session, let reporter = session.reporter else { return }
         update { $0.reporter = nil }
-        let last = state()
+        let last = state(at: finishedAt)
+        if reporter.isNews(last) { onProgress?(session.plan.item, last.position, session.context.client) }
         let drain = reporter.stop(last)
         lastReports = drain
-        onSessionEnded?(EndedSession(item: session.plan.item, position: last.position, reported: drain))
+        onSessionEnded?(EndedSession(item: session.plan.item, client: session.context.client, position: last.position, reported: drain))
     }
 
-    private func reportProgress(isPaused: Bool? = nil) {
-        guard let reporter = session?.reporter else { return }
-        reporter.progress(state(isPaused: isPaused))
+    /// Reports where playback stands; false when that is nothing new.
+    @discardableResult
+    private func reportProgress(isPaused: Bool? = nil) -> Bool {
+        guard let session, let reporter = session.reporter else { return false }
+        let state = state(isPaused: isPaused)
+        guard reporter.progress(state) else { return false }
+        onProgress?(session.plan.item, state.position, session.context.client)
+        return true
     }
 
-    /// Where playback stands, for a report, which `onProgress` hears of too.
-    private func state(isPaused: Bool? = nil) -> PlaybackReporter.State {
-        if let session { onProgress?(session.plan.item, position, session.context.client) }
-        return PlaybackReporter.State(position: position, isPaused: isPaused ?? (engine.state != .playing),
-                                      audio: audioStream, subtitle: subtitleStream)
+    private func beat() {
+        guard !reportProgress(), let session, case .transcode = session.plan.delivery, let id = session.plan.playSessionID else { return }
+        Task { try? await session.context.client.keepTranscode(id) }
+    }
+
+    private func state(at position: TimeInterval? = nil, isPaused: Bool? = nil) -> PlaybackReporter.State {
+        PlaybackReporter.State(position: position ?? self.position, isPaused: isPaused ?? (engine.state != .playing),
+                               audio: audioStream, subtitle: subtitleStream)
     }
 
     private func options(for plan: PlaybackPlan, settings: PlayerSettings) -> LoadOptions {
@@ -416,7 +511,6 @@ public final class Player {
         options.externalSubtitles = plan.sidecarSubtitles.map {
             ExternalSubtitleTrack(url: $0.url, name: $0.name, language: $0.language, httpHeaders: plan.headers)
         }
-        options.initialSubtitleTrackID = plan.subtitleStream.flatMap(plan.engineTrackID)
         // A cold server transcode can take most of a minute to produce its first segment.
         if case .transcode = plan.delivery {
             // Straight to AVPlayer: the engine's carriage probe fetches the transcode's first segment, which

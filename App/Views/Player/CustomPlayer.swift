@@ -1,6 +1,7 @@
 import AetherEngine
 import PlayerKit
 import SwiftUI
+import UIKit
 
 /// Our own player screen: the engine's surface, our subtitles and our chrome, on whichever route plays.
 struct CustomPlayer: View {
@@ -26,6 +27,10 @@ struct CustomPlayer: View {
         screen(engine)
             .onExitCommand { controlsVisible ? hide() : close() }
             .onAppear(perform: poke)
+            // Moving between the controls counts as using them, unless they are hidden or held open.
+            .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { _ in
+                if let hideTask, !hideTask.isCancelled { poke() }
+            }
         #endif
     }
 
@@ -34,6 +39,10 @@ struct CustomPlayer: View {
             Color.black.ignoresSafeArea()
             AetherPlayerSurface(engine: engine).ignoresSafeArea()
             SubtitleOverlay(engine: engine, settings: model.settings).ignoresSafeArea()
+                #if os(iOS)
+                // The window has its own.
+                .opacity(pip.isActive ? 0 : 1)
+                #endif
             if model.settings.showsDiagnostics {
                 Diagnostics(engine: engine).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -48,6 +57,7 @@ struct CustomPlayer: View {
             #endif
         }
         .persistentSystemOverlays(controlsVisible ? .automatic : .hidden)
+        .onDisappear { hideTask?.cancel() }
     }
 
     #if os(iOS)
@@ -88,18 +98,20 @@ struct CustomPlayer: View {
     }
     #endif
 
-    /// Shows the controls and hides them again after a few idle seconds of playback.
+    /// Shows the controls and hides them again after a few idle seconds, once it is playing. VoiceOver can't bring them back, so it keeps them.
     private func poke() {
         controlsVisible = true
         hideTask?.cancel()
         hideTask = Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, model.player.engine.state == .playing else { return }
+            repeat {
+                try? await Task.sleep(for: .seconds(4))
+                if Task.isCancelled { return }
+            } while model.player.engine.state != .playing || UIAccessibility.isVoiceOverRunning
             hide()
         }
     }
 
-    /// Keeps the controls up (a menu is open) until the viewer taps the picture.
+    /// Keeps the controls up (a menu is open, a scrub is on) until the next poke or a tap on the picture.
     private func holdOpen() {
         controlsVisible = true
         hideTask?.cancel()
