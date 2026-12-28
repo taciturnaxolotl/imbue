@@ -47,6 +47,7 @@ private struct AppRoot: View {
         } message: {
             Text(model.player.error ?? "")
         }
+        .modifier(RemoteErrorAlert())
         #if os(iOS)
         .alert("Sign in a TV?", isPresented: signInAsked, presenting: model.pendingSignIn) { request in
             Button("Sign In") { answer(request, true) }
@@ -59,20 +60,40 @@ private struct AppRoot: View {
         #endif
         .onChange(of: scenePhase) { _, phase in
             EngineLog.emit("[imbue] scene \(phase)", category: .engine)
-            switch phase {
-            case .active:
-                if model.isOffline { Task { await model.connectivity.check() } }
-                if !Screenshots.enabled {
-                    model.remote.connect(model.client)
-                    model.remote.refresh()
-                }
-            case .background:
-                // In Picture in Picture the app keeps running, and reconnecting would land on the window's flight back.
-                if !model.player.engine.pictureInPictureActive { model.remote.disconnect() }
-            default:
-                break
+            guard phase == .active else { return }
+            if model.isOffline { Task { await model.connectivity.check() } }
+            if !Screenshots.enabled {
+                model.remote.connect(model.client)
+                model.remote.refresh()
             }
         }
+        .task(id: scenePhase) {
+            guard scenePhase == .background else { return }
+            // In Picture in Picture the app keeps running, and reconnecting would land on the window's flight back.
+            // The engine doesn't publish the window closing, so it's checked on until then.
+            while model.player.engine.pictureInPictureActive, !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
+            if !Task.isCancelled { model.remote.disconnect() }
+        }
+    }
+}
+
+/// Says why a command to another device failed, on whichever screen is on top. `covers` marks a sheet or cover,
+/// which takes over from the root.
+struct RemoteErrorAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var covers = false
+
+    func body(content: Content) -> some View {
+        let remote = model.remote
+        let shown = remote.error != nil && (covers || remote.coveringScreens == 0)
+        content
+            .alert("Couldn't reach the TV", isPresented: Binding { shown } set: { if !$0 { remote.error = nil } }) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(remote.error ?? "")
+            }
+            .onAppear { if covers { remote.coveringScreens += 1 } }
+            .onDisappear { if covers { remote.coveringScreens -= 1 } }
     }
 }
 

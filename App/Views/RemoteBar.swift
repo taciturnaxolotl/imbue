@@ -127,8 +127,8 @@ struct RemoteSheet: View {
     @State private var fullItem: Item?
 
     private var session: RemoteSession? {
-        let remote = model.remote
-        return remote.sessions.first { $0.id == initialSessionID } ?? remote.barSession
+        // No other device stands in when this one goes, or Stop would hit the wrong TV.
+        model.remote.sessions.first { $0.id == initialSessionID }
     }
 
     private var activeMediaSource: MediaSource? {
@@ -167,6 +167,7 @@ struct RemoteSheet: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .modifier(RemoteErrorAlert(covers: true))
         .preferredColorScheme(.dark)
         .imbueTint()
     }

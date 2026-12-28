@@ -49,73 +49,116 @@ public final class SessionSocket: @unchecked Sendable {
 
     // MARK: connection loop
 
+    /// How long a new socket gets to say something. The server speaks first, as soon as it accepts one.
+    private static let connectLimit: Double = 15
+    /// How often a quiet socket is checked on, and how long it gets to answer after the app was suspended.
+    private static let checkInterval: Double = 5
+    /// Only backs up the silence limit, so it sits above the longest one: URLSession drops a socket idle this long.
+    static let idleTimeout: TimeInterval = 180
+
     private static func runLoop(client: JellyfinClient, subscribeSessions: Bool,
                                 continuation: AsyncStream<SessionSocketEvent>.Continuation) async {
+        // Its own session: the client's gives up after a few idle seconds, less than the time between heartbeats.
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = idleTimeout
+        let urlSession = URLSession(configuration: configuration)
+        defer { urlSession.finishTasksAndInvalidate() }
+
         var backoff: Double = 1
         while !Task.isCancelled {
-            guard let request = socketRequest(for: client.session) else { return }
-            let ws = client.transport.urlSession.webSocketTask(with: request)
+            guard var request = socketRequest(for: client.session) else { return }
+            request.timeoutInterval = idleTimeout
+            let ws = urlSession.webSocketTask(with: request)
             ws.resume()
             continuation.yield(.connected)
 
-            if subscribeSessions {
-                try? await send(ws, type: "SessionsStart", data: "0,1500")
+            let opened = ContinuousClock.now
+            // `receive()` doesn't notice cancellation, so closing the socket is what ends it.
+            await withTaskCancellationHandler {
+                await listen(on: ws, subscribeSessions: subscribeSessions, continuation: continuation)
+            } onCancel: {
+                ws.cancel()
             }
-
-            let keepAlive = KeepAliveState()
-            let heartbeat = Task {
-                while !Task.isCancelled {
-                    let interval = await keepAlive.interval
-                    try? await Task.sleep(for: .seconds(interval))
-                    guard !Task.isCancelled else { return }
-                    try? await send(ws, type: "KeepAlive")
-                }
-            }
-
-            var receivedAny = false
-            while !Task.isCancelled {
-                do {
-                    let message = try await ws.receive()
-                    receivedAny = true
-                    backoff = 1
-                    let data: Data
-                    switch message {
-                    case .string(let text): data = Data(text.utf8)
-                    case .data(let raw): data = raw
-                    @unknown default: continue
-                    }
-                    switch parseMessage(data) {
-                    case .forceKeepAlive(let seconds):
-                        await keepAlive.update(serverSeconds: seconds)
-                        try? await send(ws, type: "KeepAlive")
-                    case .keepAlive:
-                        try? await send(ws, type: "KeepAlive")
-                    case .play(let playRequest):
-                        continuation.yield(.play(playRequest))
-                    case .playstate(let command, let seek):
-                        continuation.yield(.playstate(command, seekPosition: seek))
-                    case .generalCommand(let command):
-                        continuation.yield(.generalCommand(command))
-                    case .sessions(let sessions):
-                        continuation.yield(.sessions(sessions))
-                    case .ignored, nil:
-                        break
-                    }
-                } catch {
-                    break
-                }
-            }
-
-            heartbeat.cancel()
-            if subscribeSessions, receivedAny {
-                try? await send(ws, type: "SessionsStop")
-            }
-            ws.cancel(with: .goingAway, reason: nil)
+            ws.cancel()
             guard !Task.isCancelled else { return }
+            // One that lasted was a real connection; a server that hangs up at once is left alone for longer each time.
+            if ContinuousClock.now - opened > .seconds(30) { backoff = 1 }
             try? await Task.sleep(for: .seconds(backoff))
             backoff = min(backoff * 2, 30)
         }
     }
+
+    /// Passes on what the server sends until the socket closes or goes quiet.
+    private static func listen(on ws: URLSessionWebSocketTask, subscribeSessions: Bool,
+                               continuation: AsyncStream<SessionSocketEvent>.Continuation) async {
+        var interval: Double = 30
+        var heartbeat = startHeartbeat(on: ws, every: interval)
+        let silence = Silence(limit: connectLimit)
+        // Every heartbeat is answered, so a socket quiet for longer than a couple of them is dead.
+        let watchdog = Task {
+            while await silence.deadline > ContinuousClock.now {
+                let wake = ContinuousClock.now + .seconds(checkInterval)
+                guard (try? await Task.sleep(until: wake, clock: .continuous)) != nil else { return }
+                // Waking this late means the app was suspended, which often kills the socket: ask, and don't wait long.
+                if ContinuousClock.now > wake + .seconds(checkInterval) {
+                    await silence.shorten(to: checkInterval)
+                    Task { try? await send(ws, type: "KeepAlive") }
+                }
+            }
+            ws.cancel()
+        }
+        defer {
+            heartbeat.cancel()
+            watchdog.cancel()
+        }
+
+        if subscribeSessions {
+            try? await send(ws, type: "SessionsStart", data: "0,1500")
+        }
+
+        while !Task.isCancelled, let message = try? await ws.receive() {
+            await silence.broken(limit: silenceLimit(interval: interval))
+            let data: Data
+            switch message {
+            case .string(let text): data = Data(text.utf8)
+            case .data(let raw): data = raw
+            @unknown default: continue
+            }
+            switch parseMessage(data) {
+            case .forceKeepAlive(let seconds):
+                interval = heartbeatInterval(serverSeconds: seconds)
+                heartbeat.cancel()
+                heartbeat = startHeartbeat(on: ws, every: interval)
+                try? await send(ws, type: "KeepAlive")
+            case .play(let playRequest):
+                continuation.yield(.play(playRequest))
+            case .playstate(let command, let seek):
+                continuation.yield(.playstate(command, seekPosition: seek))
+            case .generalCommand(let command):
+                continuation.yield(.generalCommand(command))
+            case .sessions(let sessions):
+                continuation.yield(.sessions(sessions))
+            // A KeepAlive is the server's answer to ours; answering it back would go on forever.
+            case .keepAlive, .ignored, nil:
+                break
+            }
+        }
+    }
+
+    private static func startHeartbeat(on ws: URLSessionWebSocketTask, every interval: Double) -> Task<Void, Never> {
+        Task {
+            while (try? await Task.sleep(for: .seconds(interval))) != nil {
+                try? await send(ws, type: "KeepAlive")
+            }
+        }
+    }
+
+    /// Twice within the time the server allows between keepalives.
+    static func heartbeatInterval(serverSeconds: Int) -> Double {
+        max(10, min(Double(serverSeconds) / 2, 60))
+    }
+
+    static func silenceLimit(interval: Double) -> Double { interval * 2.5 }
 
     private static func send(_ ws: URLSessionWebSocketTask, type: String, data: String? = nil) async throws {
         struct Outgoing: Encodable {
@@ -190,7 +233,7 @@ public final class SessionSocket: @unchecked Sendable {
                   let ids = payload.itemIds, !ids.isEmpty else { return .ignored }
             return .play(RemotePlayRequest(
                 itemIDs: ids,
-                startPosition: payload.startPositionTicks.map(Ticks.seconds),
+                startPosition: payload.startPositionTicks.map(Ticks.seconds) ?? 0,
                 command: payload.playCommand ?? .playNow,
                 mediaSourceID: payload.mediaSourceID,
                 audioStreamIndex: payload.audioStreamIndex,
@@ -224,10 +267,19 @@ public final class SessionSocket: @unchecked Sendable {
     }
 }
 
-private actor KeepAliveState {
-    var interval: Double = 30
+/// When a quiet socket counts as dead, on a clock that runs on while the app is suspended.
+private actor Silence {
+    private(set) var deadline: ContinuousClock.Instant
 
-    func update(serverSeconds: Int) {
-        interval = max(10, min(Double(serverSeconds) / 2, 60))
+    init(limit: Double) {
+        deadline = ContinuousClock.now + .seconds(limit)
+    }
+
+    func broken(limit: Double) {
+        deadline = ContinuousClock.now + .seconds(limit)
+    }
+
+    func shorten(to limit: Double) {
+        deadline = min(deadline, ContinuousClock.now + .seconds(limit))
     }
 }

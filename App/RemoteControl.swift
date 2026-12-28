@@ -11,14 +11,19 @@ import ServerKit
 final class RemoteControl {
     /// Other controllable sessions on the active server, playing devices first.
     private(set) var sessions: [RemoteSession] = []
-    /// When set on iOS, Play actions send items to this remote session instead of playing locally.
-    var targetSessionID: String?
+    /// The device picked on iOS for Play to send items to. Kept while it's away or this device is disconnected;
+    /// `targetSession` is nil until it's back, and Play stays here.
+    private(set) var targetSessionID: String?
     /// Timestamp of the last snapshot, used to interpolate the playhead smoothly between server updates.
     private(set) var updatedAt = Date.now
-    /// Last command error, if any, surfaced briefly.
+    /// Why the last failed command failed, until the viewer dismisses it.
     var error: String?
+    /// Sheets and covers that show `error` themselves, since an alert on the screen under them can't.
+    var coveringScreens = 0
 
     @ObservationIgnored private var client: JellyfinClient?
+    /// Whose devices `targetSessionID` is among, remembered across a disconnect.
+    @ObservationIgnored private var account: Session?
     @ObservationIgnored private var socket: SessionSocket?
     @ObservationIgnored private var listener: Task<Void, Never>?
 
@@ -47,6 +52,9 @@ final class RemoteControl {
     func connect(_ client: JellyfinClient?) {
         guard client?.session != self.client?.session || (client != nil && listener == nil) else { return }
         disconnect()
+        // Not the whole session: a new token, or the server's id learned later, is still the same account.
+        if client?.session.server != account?.server || client?.session.user.id != account?.user.id { targetSessionID = nil }
+        account = client?.session
         guard let client else { return }
         self.client = client
         let socket = SessionSocket(client: client, subscribeSessions: Self.isController)
@@ -67,7 +75,6 @@ final class RemoteControl {
         socket = nil
         client = nil
         sessions = []
-        targetSessionID = nil
     }
 
     func refresh() {
@@ -106,10 +113,14 @@ final class RemoteControl {
 
     func togglePlayPause(on session: RemoteSession) {
         let command: PlaystateCommand = session.isPaused ? .unpause : .pause
+        // The estimate counts from the last snapshot only while playing, so it's settled before that changes.
+        let position = estimatedPosition(for: session)
         mutate(session.id) { s in
             if s.playState == nil { s.playState = RemotePlayState() }
+            s.playState?.position = position
             s.playState?.isPaused = (command == .pause)
         }
+        updatedAt = .now
         send { try await $0.sendPlaystate(command, to: session.id) }
     }
 
@@ -125,7 +136,7 @@ final class RemoteControl {
         let clamped = max(0, session.duration > 0 ? min(position, session.duration) : position)
         mutate(session.id) { s in
             if s.playState == nil { s.playState = RemotePlayState() }
-            s.playState?.positionTicks = Int64((clamped * 10_000_000).rounded())
+            s.playState?.position = clamped
         }
         updatedAt = .now
         send { try await $0.sendPlaystate(.seek, to: session.id, seekPosition: clamped) }
@@ -137,10 +148,18 @@ final class RemoteControl {
     }
 
     func play(_ item: Item, from start: TimeInterval? = nil, on session: RemoteSession) {
-        let position = start ?? item.userData?.resumePosition
-        send {
-            try await $0.sendPlay(itemIDs: [item.id], to: session.id, command: .playNow, startPosition: position)
+        // Said even when it's the beginning, so no client falls back to a resume point of its own.
+        let position = start ?? item.userData?.resumePosition ?? 0
+        send { try await $0.sendPlay(itemIDs: [item.id], to: session.id, startPosition: position) }
+    }
+
+    /// Sends what's playing here to another device. Returns false, with `error` set, if the server didn't take it.
+    func handOff(_ item: Item, at position: TimeInterval, to session: RemoteSession) async -> Bool {
+        guard let client else {
+            error = "This device isn't connected to the server."
+            return false
         }
+        return await perform(on: client) { try await $0.sendPlay(itemIDs: [item.id], to: session.id, startPosition: position) }
     }
 
     func setAudioStream(index: Int, on session: RemoteSession) {
@@ -180,8 +199,9 @@ final class RemoteControl {
                 apply(list, from: client)
             }
         case .play(let request):
-            guard let id = request.itemIDs.first else { return }
-            if let item = try? await client.item(id) {
+            // With no queue to add to, PlayNext and PlayLast would replace what's playing.
+            guard request.command == .playNow, let id = request.itemIDs.first else { return }
+            if let item = try? await client.item(id), isCurrent(client) {
                 onPlay?(item, request.startPosition)
             }
         case .playstate(let command, let seekPosition):
@@ -195,7 +215,11 @@ final class RemoteControl {
         }
     }
 
+    /// Whether `client` is still the connected one, for answers that may land after a switch or a disconnect.
+    private func isCurrent(_ client: JellyfinClient) -> Bool { client.session == self.client?.session }
+
     private func apply(_ raw: [RemoteSession], from client: JellyfinClient) {
+        guard isCurrent(client) else { return }
         let selfDeviceID = client.session.device.deviceID
         let serverID = client.session.serverID
         let filtered = raw.compactMap { session -> RemoteSession? in
@@ -209,9 +233,6 @@ final class RemoteControl {
         }
         sessions = filtered
         updatedAt = .now
-        if let targetSessionID, !filtered.contains(where: { $0.id == targetSessionID }) {
-            self.targetSessionID = nil
-        }
     }
 
     private func mutate(_ id: String, _ change: (inout RemoteSession) -> Void) {
@@ -221,14 +242,22 @@ final class RemoteControl {
 
     private func send(_ action: @escaping @Sendable (JellyfinClient) async throws -> Void) {
         guard let client else { return }
-        Task { [weak self] in
-            do {
-                try await action(client)
-                try? await Task.sleep(for: .milliseconds(400))
-                self?.refresh()
-            } catch {
-                self?.error = error.localizedDescription
-            }
+        Task { await perform(on: client, action) }
+    }
+
+    /// Runs a command, then refreshes once the device has had time to act on it. Returns whether the server took it.
+    @discardableResult
+    private func perform(on client: JellyfinClient, _ action: @Sendable (JellyfinClient) async throws -> Void) async -> Bool {
+        do {
+            try await action(client)
+        } catch {
+            self.error = error.localizedDescription
+            return false
         }
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            refresh()
+        }
+        return true
     }
 }

@@ -74,7 +74,10 @@ public struct RemotePlayState: Codable, Sendable, Hashable {
         self.playMethod = playMethod
     }
 
-    public var position: TimeInterval? { positionTicks.map(Ticks.seconds) }
+    public var position: TimeInterval? {
+        get { positionTicks.map(Ticks.seconds) }
+        set { positionTicks = newValue.map(Ticks.ticks) }
+    }
 }
 
 /// Another signed-in client reported by Jellyfin's `/Sessions` endpoint or WebSocket feed.
@@ -138,13 +141,14 @@ public struct RemoteSession: Codable, Sendable, Hashable, Identifiable {
 /// A remote `Play` command received over Jellyfin's WebSocket.
 public struct RemotePlayRequest: Sendable, Hashable {
     public let itemIDs: [Item.ID]
-    public let startPosition: TimeInterval?
+    /// Jellyfin's clients leave it out to mean the beginning; a resume always says where.
+    public let startPosition: TimeInterval
     public let command: PlayCommand
     public let mediaSourceID: String?
     public let audioStreamIndex: Int?
     public let subtitleStreamIndex: Int?
 
-    public init(itemIDs: [Item.ID], startPosition: TimeInterval? = nil, command: PlayCommand = .playNow,
+    public init(itemIDs: [Item.ID], startPosition: TimeInterval = 0, command: PlayCommand = .playNow,
                 mediaSourceID: String? = nil, audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil) {
         self.itemIDs = itemIDs
         self.startPosition = startPosition

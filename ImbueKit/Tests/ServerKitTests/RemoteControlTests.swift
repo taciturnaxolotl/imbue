@@ -63,6 +63,40 @@ import Testing
         #expect(SessionSocket.parseMessage(Data(json.utf8)) == .play(expected))
     }
 
+    @Test func playWithoutAStartPositionMeansTheBeginning() {
+        let json = #"{"MessageType":"Play","Data":{"ItemIds":["abc"],"PlayCommand":"PlayNow"}}"#
+        #expect(SessionSocket.parseMessage(Data(json.utf8)) == .play(RemotePlayRequest(itemIDs: ["abc"], startPosition: 0)))
+    }
+
+    @Test(arguments: [("PlayNow", PlayCommand.playNow), ("PlayNext", PlayCommand.playNext), ("PlayLast", PlayCommand.playLast)])
+    func parsesPlayCommand(wire: String, command: PlayCommand) {
+        let json = #"{"MessageType":"Play","Data":{"ItemIds":["abc"],"PlayCommand":"\#(wire)"}}"#
+        #expect(SessionSocket.parseMessage(Data(json.utf8)) == .play(RemotePlayRequest(itemIDs: ["abc"], command: command)))
+    }
+
+    @Test func ignoresPlayWithoutItemsOrWithAnUnknownCommand() {
+        for data in [#"{"ItemIds":[],"PlayCommand":"PlayNow"}"#, #"{"ItemIds":["abc"],"PlayCommand":"PlaySomeday"}"#] {
+            let json = #"{"MessageType":"Play","Data":\#(data)}"#
+            #expect(SessionSocket.parseMessage(Data(json.utf8)) == .ignored)
+        }
+    }
+
+    @Test func playStatePositionWritesTicks() {
+        var state = RemotePlayState()
+        state.position = 125
+        #expect(state.positionTicks == 1_250_000_000)
+        state.position = nil
+        #expect(state.positionTicks == nil)
+    }
+
+    @Test func heartbeatsBeatTheServersTimeoutAndTheSocketsOwn() {
+        #expect(SessionSocket.heartbeatInterval(serverSeconds: 60) == 30)
+        #expect(SessionSocket.heartbeatInterval(serverSeconds: 5) == 10)
+        let longest = SessionSocket.heartbeatInterval(serverSeconds: 3600)
+        #expect(longest == 60)
+        #expect(SessionSocket.silenceLimit(interval: longest) < SessionSocket.idleTimeout)
+    }
+
     @Test func parsesSessionsSnapshot() throws {
         let json = """
         {

@@ -1,6 +1,7 @@
 #if os(iOS)
 import AetherEngine
 import PlayerKit
+import ServerKit
 import SwiftUI
 
 /// Laid out as Apple's player: close on its own, then Picture in Picture, AirPlay and Send to TV together, volume trailing.
@@ -30,13 +31,16 @@ struct TopControls: View {
             VolumeControl(poke: poke)
         }
         .buttonStyle(.plain)
+        .modifier(RemoteErrorAlert(covers: true))
     }
 }
 
 /// Hands what's playing to another device on its server, where it left off here; nothing when there is none.
+/// It plays on here until the server has taken it, so a failed send costs nothing.
 private struct SendToTVButton: View {
     @Environment(AppModel.self) private var model
     let opened: () -> Void
+    @State private var sending = false
 
     var body: some View {
         let remote = model.remote
@@ -45,10 +49,7 @@ private struct SendToTVButton: View {
                 Section("Send to") {
                     ForEach(remote.sessions) { session in
                         Button(session.displayName, systemImage: "tv") {
-                            let position = model.player.position
-                            remote.selectTarget(session)
-                            remote.play(item, from: position, on: session)
-                            model.stopPlayback()
+                            Task { await send(item, to: session) }
                         }
                     }
                 }
@@ -56,9 +57,19 @@ private struct SendToTVButton: View {
                 ChromeIcon("tv")
             }
             .chromeHover()
+            .disabled(sending)
             .accessibilityLabel("Send to TV")
             .simultaneousGesture(TapGesture().onEnded(opened))
         }
+    }
+
+    private func send(_ item: Item, to session: RemoteSession) async {
+        sending = true
+        defer { sending = false }
+        guard await model.remote.handOff(item, at: model.player.position, to: session) else { return }
+        model.remote.selectTarget(session)
+        // Something else may have started meanwhile.
+        if model.player.item?.id == item.id { model.stopPlayback() }
     }
 }
 
