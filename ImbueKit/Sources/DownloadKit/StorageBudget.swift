@@ -29,7 +29,7 @@ struct StorageBudget {
     let capacity: Int64?
     let downloads: [Download]
 
-    var used: Int64 { downloads.reduce(0) { $0 + $1.bytesOnDisk } }
+    var used: Int64 { downloads.reduce(0) { $0 + $1.bytesHere } }
 
     /// Bytes the downloads not yet finished will still add.
     var pending: Int64 { downloads.reduce(0) { $0 + $1.remainingBytes } }
@@ -46,12 +46,13 @@ struct StorageBudget {
         }
     }
 
-    /// The watched downloads to delete, oldest first, for `needed` more bytes to fit; nil when deleting all of them isn't enough.
-    func evictions(for needed: Int64) -> [Item.ID]? {
+    /// The watched downloads to delete, oldest first and none of `kept`, for `needed` more bytes to fit; nil when deleting
+    /// all of them isn't enough.
+    func evictions(for needed: Int64, keeping kept: [Item.ID?] = []) -> [Item.ID]? {
         guard let limit = effectiveLimit else { return [] }
         var used = used
         var evicted: [Item.ID] = []
-        for download in downloads.filter(\.isWatched).sorted(by: { $0.addedAt < $1.addedAt }) where used + needed > limit {
+        for download in downloads.filter({ $0.isWatched && $0.state == .completed && !kept.contains($0.id) }).sorted(by: { $0.addedAt < $1.addedAt }) where used + needed > limit {
             used -= download.bytesOnDisk
             evicted.append(download.id)
         }

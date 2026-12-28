@@ -66,6 +66,9 @@ public struct Download: Codable, Sendable, Identifiable, Hashable {
         if case .downloading(let progress) = state { progress } else { nil }
     }
 
+    /// Bytes taken on the disk, those of the transfer in flight included.
+    var bytesHere: Int64 { state == .completed ? bytesOnDisk : max(bytesOnDisk, bytesReceived) }
+
     /// Bytes fetched so far.
     public var bytesReceived: Int64 {
         state == .completed ? bytesOnDisk : (transcode?.receivedBytes ?? 0) + inFlightBytes
@@ -140,16 +143,23 @@ public struct DownloadSettings: StoredSettings, Sendable, Equatable {
 
 /// Everything about downloads that outlives a launch, saved as one JSON file.
 struct DownloadIndex: Codable {
-    /// Where a download's playback got to while the server couldn't be told.
-    struct Unsynced: Codable, Hashable {
-        let position: TimeInterval
-        let played: Bool
-    }
-
     var downloads: [Download] = []
-    var unsynced: [Item.ID: Unsynced] = [:]
     /// Series whose next unwatched episodes are kept downloaded.
     var keptSeries: Set<Item.ID> = []
+}
+
+extension DownloadIndex {
+    private struct Lenient: Decodable {
+        let download: Download?
+        init(from decoder: any Decoder) throws { download = try? Download(from: decoder) }
+    }
+
+    /// One entry that can't be read costs only itself.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        downloads = try values.decode([Lenient].self, forKey: .downloads).compactMap(\.download)
+        keptSeries = try values.decodeIfPresent(Set<Item.ID>.self, forKey: .keptSeries) ?? []
+    }
 }
 
 public enum DownloadError: Error, LocalizedError {

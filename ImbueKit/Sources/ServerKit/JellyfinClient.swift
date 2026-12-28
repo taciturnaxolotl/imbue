@@ -207,11 +207,14 @@ public struct JellyfinClient: Sendable {
     }
 
     /// The series' first `limit` unplayed episodes in airing order, specials left out.
+    /// Never from the cache, which may still list one just watched.
     public func unwatchedEpisodes(of seriesID: Item.ID, limit: Int) async throws -> [Item] {
-        let episodes = try await list("Items", [
+        let data = try await transport.send("GET", "Items", query: [
+            "userId": session.user.id, "fields": Self.itemFields,
             "parentId": seriesID, "includeItemTypes": "Episode", "recursive": "true", "filters": "IsUnplayed",
             "isMissing": "false", "sortBy": "ParentIndexNumber,IndexNumber", "limit": String(limit + 20),
-        ])
+        ], cached: false)
+        let episodes = try JSON.decoder.decode(Page<Item>.self, from: data).items
         return Array(episodes.filter { $0.parentIndexNumber != 0 }.prefix(limit))
     }
 
@@ -244,11 +247,13 @@ public struct JellyfinClient: Sendable {
         async let similar = item.type.hasSimilar ? (try? self.similar(to: item.id)) ?? [] : []
         switch item.type {
         case .series:
-            async let nextUp = try? self.nextUp(seriesID: item.id, limit: 1).first
+            async let nextUp = self.nextUp(seriesID: item.id, limit: 1)
             let seasons = try await self.seasons(of: item.id)
-            var next = await nextUp
+            // Not knowing isn't the same as nothing being in progress, which would offer the first episode again.
+            let inProgress = try? await nextUp
+            var next = inProgress?.first
             // Nothing in progress: the first season's next episode, which is Specials only when that's all there is.
-            if next == nil, let season = seasons.first {
+            if inProgress != nil, next == nil, let season = seasons.first {
                 next = (try? await episodes(of: item.id, season: season.id)).flatMap(Item.next(in:))
             }
             return try await ItemDetail(item: full, seasons: seasons, nextEpisode: next, similar: similar)
@@ -278,7 +283,7 @@ public struct JellyfinClient: Sendable {
             let primaryImageTag: String?
             let policy: Policy?
         }
-        async let me: Me = transport.get("Users/Me")
+        async let me: Me = transport.get("Users/Me", query: ["userId": session.user.id])
         async let info: ServerInfo = transport.get("System/Info/Public")
         let (user, server) = try await (me, info)
         let image = user.primaryImageTag.map {

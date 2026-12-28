@@ -75,6 +75,27 @@ struct SegmentedTranscode: Codable, Sendable, Hashable {
         if let missing = (appended..<fetched.count).first(where: { !exists($0) }) { fetched.removeLast(fetched.count - missing) }
     }
 
+    /// Forgets everything, the file being gone.
+    mutating func restart() {
+        fetched = []
+        appended = 0
+        length = 0
+        refetched = []
+    }
+
+    /// Forgets the parts not yet in the file, for one of them being no segment at all; false the second time at one place.
+    mutating func fetchAgain() -> Bool {
+        guard refetched.insert(appended).inserted else { return false }
+        fetched.removeLast(fetched.count - appended)
+        return true
+    }
+
+    /// Fetches the parts not yet in the file afresh, as many times over as it takes.
+    mutating func forgetUnappended() {
+        fetched.removeLast(fetched.count - appended)
+        refetched = []
+    }
+
     /// Appends to `file` every part that can go in now, deleting each once it is in. A segment that ends well short
     /// of the next is forgotten, with those after it, to be fetched again.
     mutating func append(into file: URL, part url: (Int) -> URL) throws {

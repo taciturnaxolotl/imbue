@@ -15,6 +15,8 @@ enum TransferOutcome: Sendable, Equatable {
     case completed
     /// Stopped with what was fetched kept: an original's resume data, a transcode's segments.
     case interrupted(String)
+    /// The server can't be reached, or says to come back later; what was fetched is kept.
+    case unavailable
     /// An error response: what this task fetched is worthless.
     case unusable(String)
 }
@@ -57,7 +59,11 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, Sendable {
         guard let path = downloadTask.taskDescription else { return }
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         let outcome: TransferOutcome
-        if !(200..<300).contains(status) {
+        if [502, 503, 504].contains(status) {
+            outcome = .unavailable
+        } else if ["text/html", "application/json"].contains(downloadTask.response?.mimeType) {
+            outcome = .unusable("The server answered with something that isn't a video.")
+        } else if !(200..<300).contains(status) {
             outcome = .unusable(JellyfinError.http(status: status, body: "").localizedDescription)
         } else {
             // The system deletes `location` on return. No folder means the download was deleted meanwhile.
@@ -78,8 +84,13 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, Sendable {
         let outcome: TransferOutcome
         if let error {
             let resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-            try? resumeData?.write(to: storage.resumeData(id))
-            outcome = .interrupted(error.localizedDescription)
+            if let resumeData {
+                try? resumeData.write(to: storage.resumeData(id))
+            } else if (error as? URLError)?.code != .cancelled, !ResponseCache.isUnreachable(error) {
+                // Refused resume data would be refused again. A pause writes its own.
+                try? FileManager.default.removeItem(at: storage.resumeData(id))
+            }
+            outcome = ResponseCache.isUnreachable(error) ? .unavailable : .interrupted(error.localizedDescription)
         } else {
             outcome = placed.withLock { $0.removeValue(forKey: task.taskIdentifier) } ?? .unusable("The download left no file.")
         }

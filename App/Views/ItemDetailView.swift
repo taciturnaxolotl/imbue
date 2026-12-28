@@ -3,6 +3,7 @@ import ServerKit
 import SwiftUI
 
 struct ItemDetailView: View {
+    @Environment(AppModel.self) private var model
     let item: Item
     /// When opened from an episode card (Continue Watching, Next Up, Search), keeps that episode
     /// as the show's play target until it's finished, and opens directly to its season.
@@ -12,7 +13,8 @@ struct ItemDetailView: View {
         Loader { client in
             guard let focusedEpisode else { return try await client.detail(for: item) }
             async let fresh = try? client.item(focusedEpisode.id)
-            return try await client.detail(for: item).focused(on: focusedEpisode, fresh: fresh)
+            let detail = try await client.detail(for: item)
+            return detail.focused(on: focusedEpisode, fresh: model.resuming(await fresh ?? focusedEpisode))
         } offline: { library in
             let detail = library.detail(for: item)
             guard let focusedEpisode else { return detail }

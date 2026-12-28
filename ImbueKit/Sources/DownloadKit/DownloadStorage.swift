@@ -70,9 +70,15 @@ struct DownloadStorage: Sendable {
     /// How the volume downloads live on stands, read afresh each time.
     var volume: @Sendable () -> Volume = Volume.measure
 
-    func load() -> DownloadIndex {
-        guard let data = try? Data(contentsOf: index) else { return DownloadIndex() }
-        return (try? JSONDecoder().decode(DownloadIndex.self, from: data)) ?? DownloadIndex()
+    /// Nil when there is an index that can't be read now. One that makes no sense is set aside, not overwritten.
+    func load() -> DownloadIndex? {
+        guard exists(index) else { return DownloadIndex() }
+        guard let data = try? Data(contentsOf: index) else { return nil }
+        if let contents = try? JSONDecoder().decode(DownloadIndex.self, from: data) { return contents }
+        let aside = index.deletingPathExtension().appendingPathExtension("unreadable.json")
+        try? FileManager.default.removeItem(at: aside)
+        try? FileManager.default.moveItem(at: index, to: aside)
+        return DownloadIndex()
     }
 
     func save(_ contents: DownloadIndex) {

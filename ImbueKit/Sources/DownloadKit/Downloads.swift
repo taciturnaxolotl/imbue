@@ -5,8 +5,7 @@ import ServerKit
 import UIKit
 #endif
 
-/// The items kept for offline playback, the queue fetching more, and the progress made offline waiting for the
-/// server. One download runs at a time, so a transcode has the server to itself and the queue reads in order.
+/// The items kept for offline playback and the queue fetching more. One download runs at a time, so a transcode has the server to itself and the queue reads in order.
 /// Everything is fetched by background download tasks, which go on while the device sleeps: an original in one,
 /// a transcode one segment after another, each started as the last lands, even from a background launch.
 @MainActor
@@ -33,6 +32,8 @@ public final class Downloads {
         var task: URLSessionTask?
         var stop: Stop?
         var startProgress: Double
+        /// The transcode bytes landed when it started.
+        var startLanded: Int64
     }
 
     /// Every signed-in account's client by server, so each download talks to the server it came from.
@@ -41,8 +42,15 @@ public final class Downloads {
     @ObservationIgnored private var fallback: JellyfinClient?
     /// Per server, whether its user may fetch originals; a server's downloads wait until it's known.
     private var originalsAllowed: [String: Bool] = [:]
-    @ObservationIgnored private var unsynced: [Item.ID: DownloadIndex.Unsynced] = [:]
+    /// Tells the servers what was watched here, before kept series ask them what is next.
+    @ObservationIgnored public var sync: @MainActor () async -> Void = {}
+    /// What is playing, whose file nothing but the viewer deletes.
+    @ObservationIgnored public var playing: @MainActor () -> Item.ID? = { nil }
+    /// False when the index is there but can't be read, as before the first unlock: saving would lose it.
+    @ObservationIgnored private var canSave = false
     @ObservationIgnored private var active: Active?
+    /// Servers that didn't answer, whose downloads wait for the next `refresh` while others' go on.
+    @ObservationIgnored private var unreachable: Set<String> = []
     /// False until a relaunch has found the background tasks still running, so none is started twice.
     @ObservationIgnored private var reattached = false
     /// The latest start of a download, which a background launch waits for before the app is suspended again.
@@ -70,15 +78,7 @@ public final class Downloads {
         configuration.timeoutIntervalForRequest = 600
         session = URLSession(configuration: configuration, delegate: transfers, delegateQueue: nil)
 
-        let index = storage.load()
-        downloads = index.downloads.map { download in
-            var download = download
-            // A transcode begun by a version that streamed it whole starts over, as segments.
-            if download.state != .completed, download.plan?.isOriginal == false, download.transcode == nil { download.plan = nil }
-            return download
-        }
-        unsynced = index.unsynced
-        keptSeries = index.keptSeries
+        load()
         markMissing()
 
         // Events wait for the running tasks to be found, so a relaunch knows whose they are.
@@ -88,6 +88,21 @@ public final class Downloads {
             for await event in events { self?.handle(event) }
         }
         observeLifecycle()
+    }
+
+    /// Reads the index, keeping anything already asked for. One that can't be read yet is tried again on `refresh`.
+    private func load() {
+        guard !canSave, let index = storage.load() else { return }
+        canSave = true
+        let new = downloads
+        downloads = index.downloads.map { download in
+            var download = download
+            // A transcode begun by a version that streamed it whole starts over, as segments.
+            if download.state != .completed, download.plan?.isOriginal == false, download.transcode == nil { download.plan = nil }
+            return download
+        }
+        downloads += new.filter { self[$0.id] == nil }
+        keptSeries.formUnion(index.keptSeries)
     }
 
     // MARK: api
@@ -181,8 +196,10 @@ public final class Downloads {
                 download.plan = nil
                 download.transcode = nil
             }
+            if download.state.isFailure { download.transcode?.forgetUnappended() }
             download.state = .queued
         }
+        unreachable = []
         save()
         pump()
     }
@@ -205,8 +222,8 @@ public final class Downloads {
         return storage.exists(url) ? url : nil
     }
 
-    /// A plan that plays the downloaded file, or nil when `item` isn't downloaded. It resumes where playback
-    /// of the download got to offline, else at `item`'s own resume point; `start` overrides both.
+    /// A plan that plays the downloaded file, or nil when `item` isn't downloaded. It resumes at `item`'s own
+    /// resume point, else where the download was left; `start` overrides both.
     public func localPlayback(for item: Item, from start: TimeInterval? = nil) -> PlaybackPlan? {
         guard let download = self[item.id], download.state == .completed, let source = download.mediaSource else { return nil }
         let file = storage.file(item.id, download.fileName)
@@ -214,19 +231,21 @@ public final class Downloads {
             markMissing()
             return nil
         }
-        let offline = unsynced[item.id].map { $0.played ? 0 : $0.position }
         let sidecars = download.sidecars.map {
             SidecarSubtitle(streamIndex: $0.streamIndex, url: storage.file(item.id, $0.file), name: $0.name, language: $0.language)
         }
-        return PlaybackPlan(local: file, item: download.item, mediaSource: source, sidecarSubtitles: sidecars,
-                            startPosition: start ?? offline ?? (item.userData ?? download.item.userData)?.resumePosition,
+        var played = download.item
+        if let data = item.userData { played.userData = data }
+        return PlaybackPlan(local: file, item: played, mediaSource: source, sidecarSubtitles: sidecars,
+                            startPosition: start ?? played.userData?.resumePosition,
                             segments: download.segments)
     }
 
     /// Signs in or out of accounts. Downloads stay either way; only a signed-in server's fetch more or sync.
     /// `active` is the account shown, which downloads that don't know their server fall back to.
     public func connect(_ clients: [JellyfinClient], active: JellyfinClient?) {
-        self.clients = Dictionary(clients.map { (Self.key($0), $0) }) { first, _ in first }
+        // Of two users on one server, the one shown.
+        self.clients = Dictionary(((active.map { [$0] } ?? []) + clients).map { (Self.key($0), $0) }) { first, _ in first }
         fallback = active
         originalsAllowed = originalsAllowed.filter { self.clients[$0.key] != nil }
         // Downloads from before items carried their server can only be from the one account there was.
@@ -239,21 +258,29 @@ public final class Downloads {
 
     /// Catches up with each server: permissions, progress made offline, kept series, then the queue. Runs on foreground too.
     public func refresh() {
+        if !canSave {
+            load()
+            // Found late, so what was running when the index was saved has yet to be matched up.
+            if canSave, reattached { Task { reattach(await session.allTasks) } }
+        }
         markMissing()
+        unreachable = []
         guard !clients.isEmpty || fallback != nil else { return }
         let servers = Array(clients.values) + (fallback.map { clients[Self.key($0)] == nil ? [$0] : [] } ?? [])
         Task {
             for client in servers where originalsAllowed[Self.key(client)] == nil {
                 originalsAllowed[Self.key(client)] = try? await client.account().canDownload
             }
-            await syncProgress()
+            await sync()
+            for series in keptSeries { await keepUp(series) }
             pump()
         }
     }
 
-    /// The client for a download's server: by the server its item came from, else the account shown.
+    /// The client for a download's server; nil once signed out of it. One from before servers were recorded gets the account shown.
     private func client(for id: Item.ID) -> JellyfinClient? {
-        self[id]?.item.serverID.flatMap { clients[$0] } ?? fallback
+        guard let serverID = self[id]?.item.serverID else { return fallback }
+        return clients[serverID] ?? fallback.flatMap { $0.session.serverID == nil ? $0 : nil }
     }
 
     private func originalsAllowed(for client: JellyfinClient) -> Bool? { originalsAllowed[Self.key(client)] }
@@ -263,22 +290,30 @@ public final class Downloads {
         client.session.serverID ?? client.session.server.absoluteString
     }
 
-    /// Records where a session of an item ended: on the download, so it resumes there offline, and for the server
-    /// later if it missed the stop report. A watched episode of a kept series makes way for the next one.
-    public func sessionEnded(_ id: Item.ID, at position: TimeInterval, reported: Bool) {
-        guard let download = self[id] else { return }
-        let played = download.item.runtime.map { position >= $0 * ResumePoints.finished } ?? false
-        update(id) { download in
-            var data = download.item.userData ?? UserData()
-            data.played = played || data.played == true
-            data.resumePosition = played ? nil : position
-            download.item.userData = data
-        }
-        if !reported { unsynced[id] = DownloadIndex.Unsynced(position: position, played: played) }
+    /// Shows a download, and judges whether it may go, by `item`'s watch state.
+    public func watched(_ item: Item) {
+        guard self[item.id] != nil else { return }
+        update(item.id) { $0.item.userData = item.userData }
         save()
-        guard played, let series = download.item.seriesID, keptSeries.contains(series) else { return }
-        delete(id)
-        Task { await keepUp(series) }
+    }
+
+    /// Marks downloads as watched or not, as an item or its whole show or season was.
+    public func mark(_ item: Item, played: Bool) {
+        for id in downloads.filter({ [$0.id, $0.item.seriesID, $0.item.seasonID].contains(item.id) }).map(\.id) {
+            update(id) { download in
+                var data = download.item.userData ?? UserData()
+                data.played = played
+                data.resumePosition = nil
+                data.playedPercentage = nil
+                download.item.userData = data
+            }
+        }
+        save()
+    }
+
+    /// The server has heard that an episode ended: a watched one of a kept series makes way for the next.
+    public func ended(_ item: Item) async {
+        if let series = item.seriesID, keptSeries.contains(series), self[item.id]?.isWatched == true { await keepUp(series) }
     }
 
     /// Keeps the series' next `settings.keptEpisodes` unwatched episodes downloaded, or stops keeping it.
@@ -314,6 +349,8 @@ public final class Downloads {
         lastSkippedForSpace = new.count - fitting.count
         guard !fitting.isEmpty else { return }
         downloads += fitting
+        // The viewer asking is reason to try again.
+        unreachable = []
         save()
         pump()
     }
@@ -322,13 +359,13 @@ public final class Downloads {
     private func pump() {
         guard active == nil, reattached,
               let next = downloads.first(where: { download in
-                  guard download.state == .queued, let client = client(for: download.id) else { return false }
+                  guard download.state == .queued, let client = client(for: download.id), !unreachable.contains(Self.key(client)) else { return false }
                   return download.plan != nil || originalsAllowed(for: client) != nil
               }),
               let client = client(for: next.id) else { return }
         let id = next.id
         let canDownloadOriginals = originalsAllowed(for: client)
-        active = Active(id: id, startProgress: next.fetchedFraction)
+        active = Active(id: id, startProgress: next.fetchedFraction, startLanded: next.transcode?.receivedBytes ?? 0)
         update(id) { $0.state = .downloading(progress: $0.fetchedFraction) }
         startMetering()
         starting = Task {
@@ -345,7 +382,12 @@ public final class Downloads {
             } catch {
                 guard active?.id == id else { return }
                 active = nil
-                update(id) { $0.state = .failed(error.localizedDescription) }
+                if ResponseCache.isUnreachable(error) {
+                    giveUp(on: client)
+                    update(id) { $0.state = .queued }
+                } else {
+                    update(id) { $0.state = .failed(error.localizedDescription) }
+                }
                 save()
                 pump()
             }
@@ -404,6 +446,8 @@ public final class Downloads {
     /// when a transcode's file is whole.
     private func launch(_ download: Download, client: JellyfinClient) throws -> URLSessionTask? {
         guard let plan = download.plan else { throw DownloadError.noMedia }
+        // tvOS can purge the folder of one already prepared.
+        try storage.makeFolder(download.id)
         let task: URLSessionDownloadTask
         let file: String
         if plan.isOriginal {
@@ -414,8 +458,15 @@ public final class Downloads {
         } else {
             guard var transcode = download.transcode else { throw DownloadError.unreadablePlaylist }
             let id = download.id
+            let whole = storage.file(id, download.fileName)
+            // tvOS can purge a partial download's file.
+            if storage.fileSize(whole) < transcode.length { transcode.restart() }
             transcode.forgetMissing { storage.exists(storage.file(id, SegmentedTranscode.file($0))) }
-            try transcode.append(into: storage.file(id, download.fileName)) { storage.file(id, SegmentedTranscode.file($0)) }
+            do {
+                try transcode.append(into: whole) { storage.file(id, SegmentedTranscode.file($0)) }
+            } catch is FMP4.Malformed where transcode.fetchAgain() {
+                // Not a segment, such as a hotspot's sign-in page.
+            }
             update(id) { download in
                 download.transcode = transcode
                 download.bytesOnDisk = transcode.receivedBytes
@@ -442,7 +493,7 @@ public final class Downloads {
 
     /// Deletes watched downloads, oldest first, until this one fits under the storage limit and on the disk.
     private func makeRoom(for download: Download) throws {
-        guard let evicted = budget.evictions(for: download.remainingBytes) else {
+        guard let evicted = budget.evictions(for: download.remainingBytes, keeping: [download.id, playing()]) else {
             throw settings.storageLimit == .unlimited ? DownloadError.noSpace : DownloadError.overStorageLimit
         }
         delete(evicted)
@@ -483,11 +534,18 @@ public final class Downloads {
     private func finish(_ id: Item.ID, file: String, _ outcome: TransferOutcome) {
         // A relaunch may hear of a finished task it didn't find running; with nothing else in flight, that is the one.
         if active == nil, outcome == .completed, let download = self[id], download.state == .queued || download.progress != nil {
-            active = Active(id: id, startProgress: download.fetchedFraction)
+            active = Active(id: id, startProgress: download.fetchedFraction, startLanded: download.transcode?.receivedBytes ?? 0)
             update(id) { $0.state = .downloading(progress: $0.fetchedFraction) }
             startMetering()
         }
-        guard let mine = active, mine.id == id else { return pump() }
+        guard let mine = active, mine.id == id else {
+            // An original that finished while the app wasn't running, heard of after another download started.
+            if outcome == .completed, let download = self[id], download.plan?.isOriginal == true, file == download.fileName, download.state != .completed {
+                complete(id)
+                save()
+            }
+            return pump()
+        }
         transfers.forget(mine.task)
         update(id) { $0.inFlightBytes = 0 }
         var outcome = outcome
@@ -508,14 +566,36 @@ public final class Downloads {
             complete(id)
         case (nil, .interrupted(let reason)):
             // Progress made means the link, not the item, is the trouble: go again from where it got to.
-            let moved = (self[id]?.progress ?? 0) > mine.startProgress
+            let moved = moved(mine)
             update(id) { $0.state = moved ? .queued : .failed(reason) }
+        case (nil, .unavailable):
+            // Progress made means it was only a hiccup.
+            if !moved(mine), let client = client(for: id) { giveUp(on: client) }
+            update(id) { $0.state = .queued }
         case (nil, .unusable(let reason)):
             try? FileManager.default.removeItem(at: storage.resumeData(id))
             update(id) { $0.state = .failed(reason) }
         }
         save()
         pump()
+    }
+
+    /// Whether a transfer that broke off left more here than it started with. A segment cut short is thrown away.
+    private func moved(_ transfer: Active) -> Bool {
+        guard let download = self[transfer.id] else { return false }
+        if let transcode = download.transcode { return transcode.receivedBytes > transfer.startLanded }
+        return (download.progress ?? 0) > transfer.startProgress && storage.exists(storage.resumeData(transfer.id))
+    }
+
+    /// Leaves a server's downloads for the next `refresh`, or a minute, whichever comes first.
+    private func giveUp(on client: JellyfinClient) {
+        let key = Self.key(client)
+        guard unreachable.insert(key).inserted else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            unreachable.remove(key)
+            pump()
+        }
     }
 
     /// Takes in a transcode's landed segment and starts the next; false once the file is whole.
@@ -536,33 +616,18 @@ public final class Downloads {
         }
     }
 
-    // MARK: offline progress and kept series
-
-    /// Sends progress made offline to each item's server, then tops up kept series. Stops at the first unreachable request.
-    private func syncProgress() async {
-        for (id, progress) in unsynced {
-            guard let client = client(for: id) else { continue }
-            do {
-                try await client.saveProgress(id, position: progress.position, played: progress.played)
-                unsynced[id] = nil
-            } catch JellyfinError.http(let status, _) where (400..<500).contains(status) {
-                unsynced[id] = nil
-            } catch {
-                break
-            }
-        }
-        save()
-        for series in keptSeries { await keepUp(series) }
-    }
+    // MARK: kept series
 
     /// Holds a kept series at its next unwatched episodes: queues those missing, deletes downloaded ones before them.
     private func keepUp(_ seriesID: Item.ID) async {
         let episode = downloads.first { $0.item.seriesID == seriesID }
         guard let client = episode.map({ client(for: $0.id) }) ?? fallback,
-              let next = try? await client.unwatchedEpisodes(of: seriesID, limit: settings.keptEpisodes) else { return }
+              let next = try? await client.unwatchedEpisodes(of: seriesID, limit: settings.keptEpisodes),
+              // It may have been let go meanwhile.
+              keptSeries.contains(seriesID) else { return }
         let watchedBefore = next.first?.airingOrder
         let stale = downloads.filter { download in
-            guard download.item.seriesID == seriesID, !next.contains(where: { $0.id == download.id }) else { return false }
+            guard download.item.seriesID == seriesID, download.id != playing(), !next.contains(where: { $0.id == download.id }) else { return false }
             let behind = watchedBefore.map { download.item.airingOrder.lexicographicallyPrecedes($0) } ?? true
             return download.isWatched || (behind && download.item.parentIndexNumber != 0)
         }
@@ -574,9 +639,10 @@ public final class Downloads {
 
     private func reattach(_ tasks: [URLSessionTask]) {
         let running = tasks.filter { $0.state == .running || $0.state == .suspended }
-        for task in running.dropFirst() { task.cancel() }
-        if let task = running.first, let id = Transfers.id(of: task), self[id] != nil {
-            active = Active(id: id, task: task, startProgress: self[id]?.progress ?? 0)
+        let kept = active == nil ? running.first : active?.task
+        for task in running where task !== kept { task.cancel() }
+        if active == nil, let task = kept, let id = Transfers.id(of: task), self[id] != nil {
+            active = Active(id: id, task: task, startProgress: self[id]?.progress ?? 0, startLanded: self[id]?.transcode?.receivedBytes ?? 0)
             startMetering()
         }
         for download in downloads where download.progress != nil && download.id != active?.id {
@@ -601,7 +667,7 @@ public final class Downloads {
     }
 
     private func save() {
-        storage.save(DownloadIndex(downloads: downloads, unsynced: unsynced, keptSeries: keptSeries))
+        if canSave { storage.save(DownloadIndex(downloads: downloads, keptSeries: keptSeries)) }
     }
 
     private func saveArtwork(of item: Item, client: JellyfinClient) async {

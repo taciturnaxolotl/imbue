@@ -62,7 +62,7 @@ final class AppModel {
             fatalError("AetherEngine failed to start: \(error)")
         }
         player.onProgress = { [weak self] item, position, client in
-            self?.resumePoints.left(item, at: position, account: client.session.accountID)
+            self?.resumePoints.watched(item, to: position, account: client.session.accountID)
         }
         player.onSessionEnded = { [weak self] ended in self?.sessionEnded(ended) }
         player.onCreditsSkipped = { [weak self] in self?.playUpNext() }
@@ -72,6 +72,8 @@ final class AppModel {
         client = (sessions.first { $0.accountID == active } ?? sessions.first).flatMap { session in clients.first { $0.session == session } }
         // didSet doesn't run for assignments in init.
         connectivity.server = client?.session.server
+        downloads.sync = { [weak self] in await self?.syncWatched() }
+        downloads.playing = { [weak self] in self?.player.item?.id }
         downloads.connect(clients, active: client)
         connectivity.probe = { [weak self] in try await self?.client?.ping() }
         connectivity.onReconnect = { [weak self] in
@@ -179,7 +181,9 @@ final class AppModel {
             let probe = JellyfinClient(session: session, urlSession: Self.urlSession)
             guard let info = try? await probe.serverInfo(), let index = sessions.firstIndex(of: session) else { continue }
             let wasActive = client?.session == session
+            let old = sessions[index].accountID
             sessions[index].serverID = info.id
+            resumePoints.rename(account: old, to: sessions[index].accountID)
             Keychain.sessions = sessions
             if wasActive { activate(sessions[index]) }
         }
@@ -312,7 +316,10 @@ final class AppModel {
     func set(_ flag: UserFlag, _ on: Bool, for item: Item) async throws {
         guard let client = client(for: item) else { return }
         try await client.set(flag, on, item: item.id)
-        if flag == .played { resumePoints.forget(item, account: client.session.accountID) }
+        if flag == .played {
+            resumePoints.forget(item, account: client.session.accountID)
+            downloads.mark(item, played: on)
+        }
         libraryRevision += 1
     }
 
@@ -340,11 +347,12 @@ final class AppModel {
 
     /// The episode after the one playing, looked up as it starts; nil for anything else and at the end of a show.
     private(set) var upNext: Item?
+    @ObservationIgnored private var upNextLookup: Task<Item?, Never>?
 
-    /// `item` with the resume point this device remembers, where the server has none or is still catching up.
+    /// `item` as last watched on this device, where the server has nothing yet or is still catching up.
     func resuming(_ item: Item) -> Item {
         guard item.type.isPlayable, let client = client(for: item) else { return item }
-        return resumePoints.applied(to: item, account: client.session.accountID)
+        return resumePoints.applied(to: item, cached: isOffline, account: client.session.accountID)
     }
 
     /// Starts an item: on the targeted remote device if one is selected on iOS, otherwise locally.
@@ -370,21 +378,75 @@ final class AppModel {
             player.play(item, from: start, client: client, settings: settings)
         }
         upNext = nil
+        let lookup = Task { await episode(after: item) }
+        upNextLookup = lookup
         Task {
-            let next = await episode(after: item)
+            let next = await lookup.value
             // Something else may have started meanwhile.
             if player.item?.id == item.id { upNext = next }
         }
     }
 
-    /// Refetches watch state when the server has it, or keeps it for later when offline.
+    /// Shows where a session got to at once, and refetches when the server has heard of it. What it didn't hear waits
+    /// in `resumePoints` for `syncWatched`.
     private func sessionEnded(_ ended: EndedSession) {
+        let account = ended.client.session.accountID
+        let point = resumePoints.point(for: ended.item.id, account: account)
+        downloads.watched(resumePoints.applied(to: ended.item, cached: true, account: account))
         Task {
             let reported = await ended.reported.value
             EngineLog.emit("[imbue] session ended: \(ended.item.name) at \(Int(ended.position))s, reported \(reported)", category: .engine)
+            if reported, let point { await delivered(point, to: ended.client) }
             libraryRevision += 1
-            downloads.sessionEnded(ended.item.id, at: ended.position, reported: reported)
+            if reported { await downloads.ended(ended.item) }
         }
+    }
+
+    /// The server has a session's stop. That says only where it stopped, so a finish it may have missed is told apart.
+    private func delivered(_ point: ResumePoints.Point, to client: JellyfinClient) async {
+        if point.played || point.owesPlayed { guard (try? await client.save(point)) != nil else { return } }
+        settle(point, with: client)
+    }
+
+    /// The server has `point`. Once screens have had time to fetch the item again, notes whether it carries a date there,
+    /// whose going missing later means it was marked unwatched.
+    private func settle(_ point: ResumePoints.Point, with client: JellyfinClient) {
+        let account = client.session.accountID
+        resumePoints.sent(point, account: account)
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            guard let data = try? await client.userData(of: point.itemID), data.lastPlayedDate != nil else { return }
+            resumePoints.sent(point, dated: true, account: account)
+        }
+    }
+
+    /// Tells each server what it missed, unless it has since heard of something later from another device.
+    private func syncWatched() async {
+        var told = false
+        for client in clients {
+            let account = client.session.accountID
+            for point in resumePoints.unsent(account: account) {
+                do {
+                    let data = try await client.userData(of: point.itemID)
+                    // What is playing reports for itself.
+                    if point.itemID == player.item?.id { continue }
+                    if let data {
+                        let outranked = ResumePoints.outranks(data, point)
+                        if !outranked || ((point.played || point.owesPlayed) && data.played != true) {
+                            try await client.save(point, finishOnly: outranked)
+                            told = true
+                        }
+                    }
+                    settle(point, with: client)
+                } catch JellyfinError.http(let status, _) where (400..<500).contains(status) && ![408, 429].contains(status) {
+                    // The server won't have it, now or later.
+                    resumePoints.sent(point, account: account)
+                } catch {
+                    break
+                }
+            }
+        }
+        if told { libraryRevision += 1 }
     }
 
     private func episode(after item: Item) async -> Item? {
@@ -399,16 +461,23 @@ final class AppModel {
         upNext(over: segment) == nil ? segment.skipTitle : "Next Episode"
     }
 
-    /// Going to the next episode still plays out the end of this one, which is what has the server count it as watched.
+    /// Going to the next episode ends this one at its very end, which is what has the server count it as watched.
     func skip(_ segment: MediaSegment) { player.skipSegment(toEnd: upNext(over: segment) != nil) }
 
     /// Goes on to the next episode, or closes the player when there is none.
     private func playUpNext() {
-        EngineLog.emit("[imbue] credits skipped, next \(upNext?.name ?? "none")", category: .engine)
-        // Picture in Picture closes with its item, which would stop the next one as it started.
-        guard let upNext, !player.engine.pictureInPictureActive else { return stopPlayback() }
-        // The same source, so the player still zooms back to where it was opened from.
-        playLocal(upNext, source: playSource)
+        let ended = player.item?.id
+        Task {
+            // Credits can be skipped before the next episode has been looked up.
+            let next = await upNextLookup?.value
+            // The viewer may have closed it, or gone back to watch on.
+            guard player.item?.id == ended, player.creditsSkipped else { return }
+            EngineLog.emit("[imbue] credits skipped, next \(next?.name ?? "none")", category: .engine)
+            // Picture in Picture closes with its item, which would stop the next one as it started.
+            guard let next, !player.engine.pictureInPictureActive else { return stopPlayback() }
+            // The same source, so the player still zooms back to where it was opened from.
+            playLocal(next, source: playSource)
+        }
     }
 
     func stopPlayback() {

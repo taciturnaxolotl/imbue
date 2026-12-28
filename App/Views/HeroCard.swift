@@ -35,6 +35,7 @@ struct HeroCarousel: View {
 struct HeroCard: View {
     @Environment(AppModel.self) private var model
     let item: Item
+    private var shown: Item { model.resuming(item) }
     /// Stretched across the row, so cropped cinema-wide to keep it off the bottom of the screen.
     var banner = false
 
@@ -70,12 +71,12 @@ struct HeroCard: View {
                     Color.clear.frame(width: Metrics.playGlyph, height: Metrics.playGlyph).contentShape(.circle)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(item.userData?.resumePosition == nil ? "Play" : "Resume")
+                .accessibilityLabel(shown.userData?.resumePosition == nil ? "Play" : "Resume")
             }
     }
 
     private var subtitle: String {
-        [item.episodeTitle ?? item.yearText, item.remainingText].compactMap { $0 }.joined(separator: " · ")
+        [item.episodeTitle ?? item.yearText, shown.remainingText].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

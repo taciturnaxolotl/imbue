@@ -31,7 +31,7 @@ enum FMP4 {
                 size = Int(clamping: bytes.u64(at + 8))
                 header = 16
             }
-            guard size >= header, at + size <= range.upperBound else { throw Malformed() }
+            guard size >= header, size <= range.upperBound - at else { throw Malformed() }
             boxes.append(Box(type: String(decoding: bytes[(at + 4)..<(at + 8)], as: UTF8.self), start: at, body: at + header, end: at + size))
             at += size
         }
@@ -119,7 +119,7 @@ enum FMP4 {
             let dataOffset = Int(Int32(bitPattern: try bytes.u32(trun.body + 8, in: trun)))
             let entries = trun.body + 12 + (runFlags & 0x4 != 0 ? 4 : 0)
             let entrySize = [0x100, 0x200, 0x400, 0x800].count { runFlags & $0 != 0 } * 4
-            guard entries + count * entrySize <= trun.end else { throw Malformed() }
+            guard count < 1_000_000, entries + count * entrySize <= trun.end else { throw Malformed() }
 
             var samples: [Sample] = []
             samples.reserveCapacity(count)

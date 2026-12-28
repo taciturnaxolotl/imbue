@@ -36,11 +36,10 @@ import Testing
         var download = try completed("a")
         download.transcode = try SegmentedTranscode(playlist: SegmentedTranscodeTests.playlist)
         download.segments = try JSONDecoder().decode([MediaSegment].self, from: Data(#"[{"id":"s","type":"Intro","startTicks":0,"endTicks":10}]"#.utf8))
-        let index = DownloadIndex(downloads: [download], unsynced: ["a": .init(position: 12, played: false)], keptSeries: ["show"])
+        let index = DownloadIndex(downloads: [download], keptSeries: ["show"])
         storage.save(index)
-        let loaded = storage.load()
+        let loaded = try #require(storage.load())
         #expect(loaded.downloads == [download])
-        #expect(loaded.unsynced == index.unsynced)
         #expect(loaded.keptSeries == ["show"])
     }
 
@@ -75,7 +74,7 @@ import Testing
         downloads.connect([client], active: client)
         #expect(downloads["legacy"]?.item.serverID == "srv")
         #expect(downloads["known"]?.item.serverID == "other")
-        #expect(storage.load().downloads.first { $0.id == "legacy" }?.item.serverID == "srv")
+        #expect(storage.load()?.downloads.first { $0.id == "legacy" }?.item.serverID == "srv")
     }
 
     @Test func reportsBytesAndTimeLeft() throws {
@@ -120,7 +119,9 @@ import Testing
         try Data().write(to: storage.file("a", "media.mp4"))
         storage.save(DownloadIndex(downloads: [try completed("a")]))
         let downloads = store()
-        downloads.sessionEnded("a", at: 300, reported: false)
+        var left = Item(id: "a", name: "a", type: .movie)
+        left.userData = UserData(playbackPositionTicks: 3_000_000_000)
+        downloads.watched(left)
 
         let plan = try #require(downloads.localPlayback(for: Item(id: "a", name: "a", type: .movie)))
         #expect(plan.streamURL == storage.file("a", "media.mp4"))
@@ -130,20 +131,41 @@ import Testing
         #expect(plan.audioStream?.index == 1)
         #expect(plan.containerIndex(of: 1) == 1)
 
-        // The position survives a relaunch, both on the item and waiting for the server.
-        let saved = storage.load()
-        #expect(saved.unsynced["a"] == .init(position: 300, played: false))
-        #expect(saved.downloads.first?.item.userData?.resumePosition == 300)
+        left.userData?.resumePosition = 500
+        #expect(downloads.localPlayback(for: left)?.startPosition == 500)
+        #expect(downloads.localPlayback(for: left, from: 0)?.startPosition == 0)
+        #expect(storage.load()?.downloads.first?.item.userData?.resumePosition == 300)
     }
 
-    @Test func watchingToTheEndMarksPlayed() throws {
+    @Test func markingAShowMarksItsDownloads() throws {
         defer { try? FileManager.default.removeItem(at: storage.root) }
-        storage.save(DownloadIndex(downloads: [try completed("a")]))
+        var one = try completed("e1")
+        one.item.seriesID = "show"
+        storage.save(DownloadIndex(downloads: [one, try completed("film")]))
         let downloads = store()
-        downloads.sessionEnded("a", at: 950, reported: true)
-        #expect(downloads["a"]?.isWatched == true)
-        #expect(downloads["a"]?.item.userData?.resumePosition == nil)
-        #expect(storage.load().unsynced.isEmpty)
+        downloads.mark(Item(id: "show", name: "show", type: .series), played: true)
+        #expect(downloads["e1"]?.isWatched == true)
+        #expect(downloads["film"]?.isWatched == false)
+        downloads.mark(one.item, played: false)
+        #expect(downloads["e1"]?.isWatched == false)
+    }
+
+    @Test func oneBadEntryCostsOnlyItself() throws {
+        defer { try? FileManager.default.removeItem(at: storage.root) }
+        storage.save(DownloadIndex(downloads: [try completed("a"), try completed("b")], keptSeries: ["show"]))
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: storage.index)) as? [String: Any])
+        json["downloads"] = [["what": "is this"]] + (json["downloads"] as? [Any] ?? [])
+        try JSONSerialization.data(withJSONObject: json).write(to: storage.index)
+        #expect(storage.load()?.downloads.map(\.id) == ["a", "b"])
+        #expect(storage.load()?.keptSeries == ["show"])
+    }
+
+    @Test func anIndexThatMakesNoSenseIsSetAside() throws {
+        defer { try? FileManager.default.removeItem(at: storage.root) }
+        storage.save(DownloadIndex())
+        try Data("garbage".utf8).write(to: storage.index)
+        #expect(storage.load()?.downloads.isEmpty == true)
+        #expect(try Data(contentsOf: storage.root.appending(path: "index.unreadable.json")) == Data("garbage".utf8))
     }
 
     func episode(_ id: String, number: Int, runtime: TimeInterval = 1000) -> Item {

@@ -58,11 +58,30 @@ extension JellyfinClient {
         transport.url("Videos/\(id)/\(source)/Subtitles/\(index)/0/Stream.vtt")
     }
 
-    /// Records where the viewer got to outside a playback session, such as offline.
-    public func saveProgress(_ id: Item.ID, position: TimeInterval, played: Bool) async throws {
-        struct Body: Encodable { let playbackPositionTicks: Int64; let played: Bool }
-        try await transport.send("POST", "UserItems/\(id)/UserData", query: ["userId": session.user.id],
-                                 body: Body(playbackPositionTicks: played ? 0 : Ticks.ticks(position), played: played))
+    /// Records what was watched outside a playback session, such as offline. It only ever marks an item played, never
+    /// unplayed: a rewatch cut short leaves it watched.
+    /// `finishOnly` leaves the server its own position.
+    public func save(_ point: ResumePoints.Point, finishOnly: Bool = false) async throws {
+        try await transport.send("POST", "UserItems/\(point.itemID)/UserData", query: ["userId": session.user.id], body: SavedProgress(point, finishOnly: finishOnly))
+    }
+
+    /// The server's word on an item right now, never from the cache; nil when it has no such item. Asked of the list,
+    /// as `Items/{id}` can answer with older user data.
+    public func userData(of id: Item.ID) async throws -> UserData? {
+        let data = try await transport.send("GET", "Items", query: ["userId": session.user.id, "ids": id], cached: false)
+        return try JSON.decoder.decode(Page<Item>.self, from: data).items.first.map { $0.userData ?? UserData() }
+    }
+}
+
+struct SavedProgress: Encodable {
+    let playbackPositionTicks: Int64?
+    let played: Bool?
+    let lastPlayedDate: String?
+
+    init(_ point: ResumePoints.Point, finishOnly: Bool = false) {
+        playbackPositionTicks = finishOnly ? nil : Ticks.ticks(point.position)
+        played = point.played || point.owesPlayed ? true : nil
+        lastPlayedDate = finishOnly ? nil : point.date.formatted(.iso8601)
     }
 }
 

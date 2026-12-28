@@ -89,6 +89,7 @@ struct Artwork: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        let item = model.resuming(item)
         Color.clear
             .aspectRatio(aspect ?? style.aspect, contentMode: .fit)
             .overlay { ItemImage(item: item, kinds: style.imageKinds(for: item), width: imageWidth ?? style.width) }
