@@ -3,8 +3,8 @@ import ServerKit
 import SwiftUI
 
 /// Loads with the signed-in client, then refetches in place whenever watch state changes, and on pull to
-/// refresh when `refreshable`, keeping the old value on screen meanwhile. While offline it shows what `offline`
-/// builds from downloads instead, when that is anything.
+/// refresh when `refreshable`, keeping the old value on screen meanwhile, unless it was another account's. Offline the
+/// cache answers with what the screen last showed; what `offline` builds from downloads stands in when it has nothing.
 /// Reloads on a new library revision or a retry, not when `load` changes; give it an `.id` for that.
 /// Given an `initial` value it shows that at once and refetches in place.
 struct Loader<Value: Sendable, Content: View>: View {
@@ -18,6 +18,13 @@ struct Loader<Value: Sendable, Content: View>: View {
     @State private var attempt = 0
     /// The revision `result` reflects, so coming back to the screen doesn't refetch it.
     @State private var loadedRevision: Int?
+    /// The account `result` came from.
+    @State private var loadedAccount: String?
+    /// The latest fetch, and the latest whose answer is showing: an earlier one never replaces it.
+    @State private var latest = 0
+    @State private var accepted = 0
+    /// The cache has had its chance to answer offline.
+    @State private var waited = false
 
     init(refreshable: Bool = false, initial: Value? = nil, _ load: @escaping (JellyfinClient) async throws -> Value,
          offline: ((OfflineLibrary) -> Value?)? = nil, @ViewBuilder content: @escaping (Value) -> Content) {
@@ -28,33 +35,38 @@ struct Loader<Value: Sendable, Content: View>: View {
         self.content = content
     }
 
-    var body: some View {
-        // The cache answers offline with what the screen last showed; downloads stand in only when it has nothing.
-        if model.isOffline, !hasValue, let value = offline?(model.offline) {
-            content(value)
-        } else {
-            online
-        }
-    }
+    private var account: String { client.session.accountID }
 
-    @ViewBuilder private var online: some View {
+    /// What to show now; an account's answers go with it.
+    private var shown: Result<Value, any Error>? { [nil, account].contains(loadedAccount) ? result : nil }
+
+    var body: some View {
         let loaded = Group {
-            switch result {
-            case .success(let value): content(value)
-            case .failure(let error):
+            if case .success(let value) = shown {
+                content(value)
+            } else if model.isOffline, shown != nil || waited, let value = offline?(model.offline) {
+                content(value)
+            } else if case .failure(let error) = shown {
                 LoadFailure(error: error) {
                     result = nil
                     loadedRevision = nil
                     attempt += 1
                 }
-            case nil: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .task(id: model.isOffline) {
+            waited = false
+            guard model.isOffline else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { waited = true }
+        }
         // A failed background refetch keeps showing what was already there.
-        .task(id: [model.libraryRevision, attempt, model.isOffline ? 1 : 0]) {
+        .task(id: [account, "\(model.libraryRevision)", "\(attempt)", "\(model.isOffline)"]) {
             guard model.libraryRevision != loadedRevision || !hasValue else { return }
             // A failure from before going offline shouldn't sit on screen while the server is asked again.
-            if case .failure = result { result = nil }
+            if case .failure = shown { result = nil }
             try? await fetch()
         }
 
@@ -73,26 +85,34 @@ struct Loader<Value: Sendable, Content: View>: View {
     }
 
     private var hasValue: Bool {
-        if case .success = result { true } else { false }
+        if case .success = shown { true } else { false }
     }
 
     /// Shows the new value; a failure replaces the screen only when nothing loaded yet, and throws otherwise.
     private func fetch() async throws {
         let revision = model.libraryRevision
+        let account = account
+        latest += 1
+        let mine = latest
+        // The app's being offline is about the server shown; another one's page says nothing about it.
+        let connectivity = client.session.server == model.connectivity.server ? model.connectivity : nil
+        let usage = ResponseCache.Usage()
         do {
-            let usage = ResponseCache.Usage()
             let value = try await ResponseCache.$usage.withValue(usage) { try await load(client) }
             EngineLog.emit("[imbue] loader rev \(revision) \(Value.self) \(Task.isCancelled ? "dropped (cancelled)" : "shown")\(Self.resumeNote(value))", category: .engine)
-            guard !Task.isCancelled else { return }
-            if usage.servedFromCache { model.connectivity.report(URLError(.notConnectedToInternet)) } else { model.connectivity.succeeded() }
+            guard !Task.isCancelled, mine > accepted else { return }
+            accepted = mine
+            if usage.servedFromCache { connectivity?.doubt() } else { connectivity?.succeeded() }
             result = .success(value)
         } catch {
-            guard !Task.isCancelled else { return }
-            model.connectivity.report(error)
-            if case .success = result { throw error }
+            guard !Task.isCancelled, mine == latest else { return }
+            if ResponseCache.isUnreachable(error) { connectivity?.doubt() }
+            if hasValue { throw error }
             result = .failure(error)
         }
-        loadedRevision = revision
+        // An old answer leaves the page due another try when it is next shown.
+        loadedRevision = usage.servedFromCache ? nil : revision
+        loadedAccount = account
     }
 }
 

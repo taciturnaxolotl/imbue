@@ -115,6 +115,10 @@ struct Transport: Sendable {
         }
         let isRead = cached && method == "GET" && body == nil
         if isRead, ResponseCache.isOffline(server), let cached = ResponseCache.cached(for: request.url!, server: server) { return cached }
+        if isRead, ResponseCache.only {
+            guard let cached = ResponseCache.cached(for: request.url!, server: server) else { throw URLError(.notConnectedToInternet) }
+            return cached
+        }
         let data: Data, response: URLResponse
         do {
             (data, response) = try await urlSession.data(for: request)

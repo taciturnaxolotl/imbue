@@ -17,8 +17,12 @@ final class Connectivity {
     /// The server watched, whose cached answers stand in while it's out of reach.
     @ObservationIgnored var server: URL? {
         didSet {
+            guard server != oldValue else { return }
             if let oldValue { ResponseCache.setOffline(false, for: oldValue) }
-            if let server { ResponseCache.setOffline(isOffline, for: server) }
+            isOffline = false
+            retries?.cancel()
+            retries = nil
+            if server != nil { Task { await check() } }
         }
     }
     @ObservationIgnored private let monitor = NWPathMonitor()
@@ -26,9 +30,6 @@ final class Connectivity {
 
     private static let retryInterval = Duration.seconds(30)
     private static let probeTimeout = Duration.seconds(3)
-    private static let unreachable: Set<URLError.Code> = [
-        .notConnectedToInternet, .cannotConnectToHost, .timedOut, .cannotFindHost, .networkConnectionLost,
-    ]
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -37,9 +38,9 @@ final class Connectivity {
         monitor.start(queue: .main)
     }
 
-    /// Goes offline when `error` says the server couldn't be reached; any other failure means it answered.
-    func report(_ error: any Error) {
-        if let error = error as? URLError, Self.unreachable.contains(error.code) { goOffline() }
+    /// A request went unanswered. One slow answer isn't an outage, so the server is asked before going offline.
+    func doubt() {
+        if !isOffline { Task { await check() } }
     }
 
     /// A request got through, so the server is reachable.
@@ -57,7 +58,7 @@ final class Connectivity {
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }
-        let probe = probe
+        let (probe, asked) = (probe, server)
         do {
             // A server that stays silent this long counts as gone, rather than waiting out the request's own timeout.
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -69,10 +70,12 @@ final class Connectivity {
                 try await group.next()
                 group.cancelAll()
             }
-            succeeded()
+            if server == asked { succeeded() }
         } catch {
-            report(error)
+            // Any other failure means it answered.
+            if server == asked, ResponseCache.isUnreachable(error) { goOffline() }
         }
+        if server != asked { Task { await check() } }
     }
 
     /// Any change of network asks the server: leaving Wi-Fi for cellular keeps a route, but often not to a home server.

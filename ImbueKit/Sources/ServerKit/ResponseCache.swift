@@ -24,6 +24,8 @@ public enum ResponseCache {
     }
 
     @TaskLocal public static var usage: Usage?
+    /// For the task that sets it, answers come from the cache or not at all.
+    @TaskLocal public static var only = false
 
     private static let state = Mutex(Set<String>())
     private static let root: URL = {
@@ -45,7 +47,7 @@ public enum ResponseCache {
     }
 
     /// Whether `error` means the server couldn't be reached, as opposed to answering with a failure.
-    static func isUnreachable(_ error: any Error) -> Bool {
+    public static func isUnreachable(_ error: any Error) -> Bool {
         guard let error = error as? URLError else { return false }
         return [.notConnectedToInternet, .cannotConnectToHost, .timedOut, .cannotFindHost, .networkConnectionLost,
                 .dataNotAllowed, .internationalRoamingOff].contains(error.code)

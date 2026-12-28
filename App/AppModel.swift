@@ -217,13 +217,32 @@ final class AppModel {
         async let mine = fetch(shown)
         let theirs = await ResponseCache.$usage.withValue(nil) {
             await withTaskGroup(of: (Int, T?).self) { group in
-                for (index, client) in others.enumerated() { group.addTask { (index, try? await fetch(client)) } }
+                for (index, client) in others.enumerated() { group.addTask { (index, await Self.promptly(client, fetch)) } }
                 var answers: [(Int, T?)] = []
                 for await answer in group { answers.append(answer) }
                 return answers.sorted { $0.0 < $1.0 }.compactMap(\.1)
             }
         }
         return [try await mine] + theirs
+    }
+
+    /// What `fetch` gets from a server that isn't the one shown: its last answers when it takes long to give new ones,
+    /// so it doesn't hold up the rest. The new ones still land in the cache for next time.
+    private nonisolated static func promptly<T: Sendable>(_ client: JellyfinClient, _ fetch: @escaping @Sendable (JellyfinClient) async throws -> T) async -> T? {
+        let live = Task { try? await fetch(client) }
+        let (first, answer) = AsyncStream<T?>.makeStream()
+        Task { _ = answer.yield(await live.value) }
+        let deadline = Task {
+            try? await Task.sleep(for: .seconds(4))
+            _ = answer.yield(nil)
+        }
+        defer { deadline.cancel() }
+        for await value in first {
+            if let value { return value }
+            break
+        }
+        if let cached = await ResponseCache.$only.withValue(true, operation: { try? await fetch(client) }) { return cached }
+        return await live.value
     }
 
     func home(from shown: JellyfinClient) async throws -> Home {
