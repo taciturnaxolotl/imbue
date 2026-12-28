@@ -3,15 +3,16 @@ import SwiftUI
 
 /// A paged poster grid of a library, collection or folder.
 struct LibraryView: View {
+    @Environment(\.client) private var client
     let parent: Item
     @State private var sort: ItemQuery.Sort = .name
 
     var body: some View {
-        // A new sort starts a fresh grid.
+        // A new sort starts a fresh grid, as does another account.
         LibraryGrid(parent: parent, sort: sort) {
             PageHeader(title: parent.name) { sortMenu }
         }
-            .id(sort)
+            .id([client.session.accountID, sort.rawValue])
             .pageTitle(parent.name)
             #if os(iOS)
             .toolbar { sortMenu }
@@ -103,10 +104,18 @@ private struct LibraryGrid<Header: View>: View {
         guard hasMore, error == nil else { return }
         let start = items.count
         do {
-            let page = try await client.items(query(start: start, limit: pageSize))
+            var page = try await client.items(query(start: start, limit: pageSize))
             guard !Task.isCancelled, start == items.count else { return }
-            items += page.items
-            total = page.totalRecordCount
+            // So much was added on the server that this page is all on screen already: take the list again, a page longer.
+            if !page.items.isEmpty, page.items.allSatisfy({ item in items.contains { $0.id == item.id } }) {
+                page = try await client.items(query(start: 0, limit: start + pageSize))
+                guard !Task.isCancelled, start == items.count else { return }
+                items = []
+            }
+            // Something added on the server since the last page pushes its end onto this one.
+            let new = page.items.filter { item in !items.contains { $0.id == item.id } }
+            items += new
+            total = new.isEmpty ? items.count : page.totalRecordCount
         } catch {
             guard !Task.isCancelled else { return }
             self.error = error
@@ -125,7 +134,10 @@ private struct LibraryGrid<Header: View>: View {
         }
         let count = items.count
         let page = try await client.items(query(start: 0, limit: count))
-        guard !Task.isCancelled, count == items.count else { return }
+        guard !Task.isCancelled else { return }
+        // A page landed meanwhile, which this answer doesn't cover.
+        guard count == items.count else { return try await refreshLoaded() }
+        error = nil
         items = page.items
         total = page.totalRecordCount
         loadedRevision = revision

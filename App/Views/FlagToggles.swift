@@ -9,6 +9,8 @@ final class FlagToggles {
     private var pending: [UserFlag: Bool] = [:]
     /// The latest request per flag; each waits for the one before so the server sees them in order.
     @ObservationIgnored private var requests: [UserFlag: Task<Void, Never>] = [:]
+    /// How many requests per flag the server has yet to answer.
+    @ObservationIgnored private var unanswered: [UserFlag: Int] = [:]
 
     /// `item` with the pending toggles applied.
     func applied(to item: Item) -> Item {
@@ -32,15 +34,17 @@ final class FlagToggles {
         }
     }
 
-    /// Drops the toggles a freshly fetched item now shows.
+    /// Drops the toggles a freshly fetched item now shows, or has moved on from since they were answered.
     func settle(with fresh: Item) {
-        pending = pending.filter { fresh.userData?[keyPath: $0.key.field] != $0.value }
+        pending = pending.filter { fresh.userData?[keyPath: $0.key.field] != $0.value && unanswered[$0.key, default: 0] > 0 }
     }
 
     private func set(_ flag: UserFlag, _ on: Bool, for item: Item, model: AppModel) {
         pending[flag] = on
         let previous = requests[flag]
+        unanswered[flag, default: 0] += 1
         requests[flag] = Task {
+            defer { unanswered[flag, default: 0] -= 1 }
             await previous?.value
             do {
                 try await model.set(flag, on, for: item)

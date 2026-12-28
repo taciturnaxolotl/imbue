@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Season chips over the selected season's episodes and its download control.
 struct SeasonsAndEpisodes: View {
+    @Environment(AppModel.self) private var model
     let seriesID: Item.ID
     let seasons: [Item]
     /// The episode to play next, whose season shows first.
@@ -12,11 +13,13 @@ struct SeasonsAndEpisodes: View {
     @FocusState private var focused: Item.ID?
     /// The seasons fetched so far, so switching to one shows it at once.
     @State private var ready: [Item.ID: [Item]] = [:]
+    /// The library revision each season kept ready in the background was fetched at.
+    @State private var fetchedAt: [Item.ID: Int] = [:]
     /// How tall the last season stood, held while the next one loads so the page doesn't jump.
     @State private var height: CGFloat = 0
 
     var body: some View {
-        let current = seasons.first { $0.id == selected ?? defaultSeason }
+        let current = seasons.first { $0.id == selected } ?? seasons.first { $0.id == defaultSeason }
         VStack(alignment: .leading, spacing: 16) {
             if seasons.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -62,16 +65,22 @@ struct SeasonsAndEpisodes: View {
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
             }
         }
-        .task(id: ready[current?.id ?? ""] != nil) { await fetchRest(from: current) }
+        // Settled once, so finishing a season's last episode doesn't swap the list out from under the viewer.
+        .onChange(of: next?.seasonID, initial: true) { if selected == nil, next != nil { selected = current?.id } }
+        .task(id: [ready[current?.id ?? ""] != nil ? 1 : 0, model.libraryRevision]) { await fetchRest(from: current) }
     }
 
     /// The other seasons, nearest first and one at a time, once the one on screen is in.
     private func fetchRest(from current: Item?) async {
         guard let current, ready[current.id] != nil, let index = seasons.firstIndex(of: current) else { return }
-        for (_, season) in seasons.enumerated().sorted(by: { abs($0.offset - index) < abs($1.offset - index) }) where ready[season.id] == nil {
+        for (_, season) in seasons.enumerated().sorted(by: { abs($0.offset - index) < abs($1.offset - index) }) where season.id != current.id && fetchedAt[season.id] != model.libraryRevision {
+            let revision = model.libraryRevision
             let episodes = try? await client.episodes(of: seriesID, season: season.id)
             guard !Task.isCancelled else { return }
-            if let episodes { ready[season.id] = episodes }
+            if let episodes {
+                ready[season.id] = episodes
+                fetchedAt[season.id] = revision
+            }
         }
     }
 
