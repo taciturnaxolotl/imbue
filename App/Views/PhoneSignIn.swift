@@ -22,19 +22,22 @@ final class PhoneSignIn {
         do {
             try await channel.open()
             try await channel.send(.hello(deviceName: AppModel.device.device))
-            switch try await channel.receive() {
+            let answer = try await channel.receive()
+            guard self.channel === channel else { return nil }
+            switch answer {
             case .server(let address, let serverName, _):
                 status = "Finding \(serverName)…"
                 let server = try await ServerDiscovery.find(address, device: AppModel.device)
+                guard self.channel === channel else { return nil }
                 status = nil
                 return server
             case .notSignedIn:
-                finish("Sign in to imbue on your iPhone first, then try again.")
+                finish(channel, "Sign in to imbue on your iPhone first, then try again.")
             default:
-                finish("Your iPhone answered with something unexpected.")
+                finish(channel, "Your iPhone answered with something unexpected.")
             }
         } catch {
-            finish("Couldn't reach your iPhone: \(error.localizedDescription)")
+            finish(channel, "Couldn't reach your iPhone: \(error.localizedDescription)")
         }
         return nil
     }
@@ -46,10 +49,10 @@ final class PhoneSignIn {
         status = "Check your iPhone to approve signing in."
         do {
             try await channel.send(.approve(code: code, deviceName: AppModel.device.device))
-            guard case .result(let approved, let error) = try await channel.receive() else { return finish(nil) }
-            finish(approved ? "Approved. Signing in…" : error.map { "Your iPhone couldn't approve: \($0)" } ?? "Declined on your iPhone.")
+            guard case .result(let approved, let error) = try await channel.receive() else { return finish(channel, nil) }
+            finish(channel, approved ? "Approved. Signing in…" : error.map { "Your iPhone couldn't approve: \($0)" } ?? "Declined on your iPhone.")
         } catch {
-            finish("The connection to your iPhone closed.")
+            finish(channel, "The connection to your iPhone closed.")
         }
     }
 
@@ -59,9 +62,11 @@ final class PhoneSignIn {
         status = nil
     }
 
-    private func finish(_ status: String?) {
-        channel?.close()
-        channel = nil
+    /// Ends one attempt. Nothing if a newer one has replaced it, whose channel and status these no longer are.
+    private func finish(_ channel: Pairing.Channel, _ status: String?) {
+        guard self.channel === channel else { return }
+        channel.close()
+        self.channel = nil
         self.status = status
     }
 }

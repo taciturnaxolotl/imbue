@@ -88,6 +88,7 @@ final class AppModel {
         remote.onGeneralCommand = { [weak self] command in
             self?.player.handle(command)
         }
+        if Keychain.isLocked { restoreSessionsOnceUnlocked() }
         if let server = client?.session.server.absoluteString, !recentServers.contains(server) { recentServers.insert(server, at: 0) }
         if sessions.contains(where: { $0.serverID == nil }) { Task { await recordServerIDs() } } else { adoptLegacyLayout() }
         // A screenshot run signs in to Jellyfin's demo on its own accounts, and shares nothing with other devices.
@@ -102,6 +103,23 @@ final class AppModel {
         cloud = CloudSync(model: self)
         cloudAccountsChanged()
         remote.connect(client)
+    }
+
+    /// Launched in the background before the device's first unlock, the accounts can't be read until the app is opened.
+    private func restoreSessionsOnceUnlocked() {
+        #if canImport(UIKit)
+        Task {
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in }) {
+                let saved = Keychain.sessions
+                guard !Keychain.isLocked else { continue }
+                sessions = saved
+                resumePoints = ResumePoints.load(from: Screenshots.defaults)
+                let active = Screenshots.defaults.string(forKey: Self.activeKey)
+                activate(saved.first { $0.accountID == active } ?? saved.first)
+                return
+            }
+        }
+        #endif
     }
 
     /// Another device signed in or out somewhere, or this one did.
@@ -256,9 +274,10 @@ final class AppModel {
         return "\(library.name) · \(server)"
     }
 
-    /// The client for the server `item` came from, or the account shown for items that don't say.
+    /// The client for the server `item` came from: the account shown when it is on that server, or the item doesn't say.
     func client(for item: Item) -> JellyfinClient? {
-        item.serverID.flatMap { id in clients.first { $0.session.serverID == id } } ?? client
+        guard let id = item.serverID, client?.session.serverID != id else { return client }
+        return clients.first { $0.session.serverID == id } ?? client
     }
 
     private static func clients(for sessions: [Session], reusing old: [JellyfinClient]) -> [JellyfinClient] {
@@ -437,20 +456,26 @@ enum Keychain {
     static var sessions: [Session] {
         get {
             if let data = read("sessions") { return (try? JSONDecoder().decode([Session].self, from: data)) ?? [] }
+            guard !isLocked else { return [] }
             // Before several accounts, the one session had an item of its own.
             return read("session").flatMap { try? JSONDecoder().decode(Session.self, from: $0) }.map { [$0] } ?? []
         }
         set {
-            guard let data = try? JSONEncoder().encode(newValue), write(data, to: "sessions") else { return }
+            guard !isLocked, let data = try? JSONEncoder().encode(newValue), write(data, to: "sessions") else { return }
             SecItemDelete(query("session") as CFDictionary)
         }
     }
+
+    /// Whether the last read was refused rather than finding nothing; saving then would replace accounts never seen.
+    nonisolated(unsafe) private(set) static var isLocked = false
 
     private static func read(_ account: String) -> Data? {
         var result: AnyObject?
         var lookup = query(account)
         lookup[kSecReturnData as String] = true
-        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess else { return nil }
+        let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+        isLocked = ![errSecSuccess, errSecItemNotFound].contains(status)
+        guard status == errSecSuccess else { return nil }
         return result as? Data
     }
 

@@ -61,15 +61,26 @@ final class CloudSync {
     /// Writes this device's values. The store keeps the last writer per key; accounts and recent servers merge.
     func push() {
         guard !applying else { return }
-        store.set(model.settings.segmentSkipping.rawValue, forKey: Key.segmentSkipping)
-        store.set(model.settings.subtitleScale, forKey: Key.subtitleScale)
-        store.set(try? JSONEncoder().encode(model.homeLayout), forKey: Key.homeLayout)
+        put(model.settings.segmentSkipping.rawValue, Key.segmentSkipping)
+        put(model.settings.subtitleScale, Key.subtitleScale)
+        if saved(HomeLayout.self, Key.homeLayout) != model.homeLayout { store.set(try? JSONEncoder().encode(model.homeLayout), forKey: Key.homeLayout) }
         let recent = model.recentServers
-        store.set(Array((recent + (store.array(forKey: Key.recentServers) as? [String] ?? []).filter { !recent.contains($0) }).prefix(5)),
-                  forKey: Key.recentServers)
+        let others = store.array(forKey: Key.recentServers) as? [String] ?? []
+        let servers = Array((recent + others.filter { !recent.contains($0) }).prefix(5))
+        // Each device lists its own first, so order alone is no change.
+        if Set(servers) != Set(others) { store.set(servers, forKey: Key.recentServers) }
         let mine = model.sessions.map(AccountHint.init)
         let accounts = mine + self.accounts.filter { hint in !mine.contains { $0.id == hint.id } }
-        store.set(try? JSONEncoder().encode(accounts), forKey: Key.accounts)
+        if Set(accounts) != Set(self.accounts) { store.set(try? JSONEncoder().encode(accounts), forKey: Key.accounts) }
+    }
+
+    /// Writes only a change: rewriting what is there would pass off a long unused device's old settings as the newest.
+    private func put<T: Equatable>(_ value: T, _ key: String) {
+        if store.object(forKey: key) as? T != value { store.set(value, forKey: key) }
+    }
+
+    private func saved<T: Decodable>(_: T.Type, _ key: String) -> T? {
+        store.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
     }
 
     /// Stops offering an account on every device; ones still signed in somewhere come back from there.
