@@ -4,6 +4,8 @@ public struct ItemQuery: Sendable, Hashable {
     public enum Sort: String, Sendable {
         case name = "SortName"
         case dateAdded = "DateCreated"
+        /// When a show last gained an episode.
+        case contentAdded = "DateLastContentAdded"
         case premiereDate = "PremiereDate"
         case rating = "CommunityRating"
     }
@@ -169,9 +171,11 @@ public struct JellyfinClient: Sendable {
         try await list("Shows/NextUp", ["limit": String(limit), "seriesId": seriesID])
     }
 
-    /// Unlike the other lists, `Items/Latest` answers with a bare array.
-    public func latest(in parentID: String, limit: Int = 20) async throws -> [Item] {
-        try await get("Items/Latest", ["parentId": parentID, "limit": String(limit)])
+    /// A library's newest titles, watched or not; `Items/Latest` hides watched ones by default.
+    public func latest(in library: Item, limit: Int = 20) async throws -> [Item] {
+        try await items(ItemQuery(parentID: library.id, types: [.movie, .series, .video], recursive: true,
+                                  sort: library.collectionType == .tvShows ? .contentAdded : .dateAdded,
+                                  descending: true, limit: limit)).items
     }
 
     public func favorites(limit: Int = 100) async throws -> [Item] {
@@ -224,7 +228,7 @@ public struct JellyfinClient: Sendable {
         async let nextUp = (try? self.nextUp()) ?? []
         async let favorites = (try? self.favorites(limit: 24)) ?? []
         let libraries = try await views().filter { [.movies, .tvShows, .homeVideos, nil].contains($0.collectionType) }
-        let latest = try await concurrentMap(libraries) { Home.Latest(library: $0, items: (try? await self.latest(in: $0.id)) ?? []) }
+        let latest = try await concurrentMap(libraries) { Home.Latest(library: $0, items: (try? await self.latest(in: $0)) ?? []) }
         return await Home(resume: resume, nextUp: nextUp, latest: latest, favorites: favorites)
     }
 

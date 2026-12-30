@@ -175,7 +175,7 @@ targets jellyfin 10.9+ endpoint shapes, checked against the 12.x openapi spec.
 | quick connect | `POST /QuickConnect/Initiate`, poll `GET /QuickConnect/Connect`, `POST /Users/AuthenticateWithQuickConnect` (phase 2) |
 | libraries | `GET /UserViews?userId=` |
 | browse | `GET /Items?userId=&parentId=&sortBy=&startIndex=&limit=&fields=` |
-| home rows | `GET /UserItems/Resume`, `GET /Shows/NextUp`, `GET /Items/Latest` |
+| home rows | `GET /UserItems/Resume`, `GET /Shows/NextUp`, `GET /Items` newest first (`/Items/Latest` hides watched titles by default) |
 | shows | `GET /Shows/{id}/Seasons`, `GET /Shows/{id}/Episodes?seasonId=` |
 | search | `GET /Items?searchTerm=&recursive=true` |
 | item | `GET /Items/{id}?userId=` |
