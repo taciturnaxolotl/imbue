@@ -312,17 +312,18 @@ private struct SeeAllLabel: View {
     }
 }
 
-/// A titled horizontal row of cards with an optional "See All"; nothing when there are no items.
+/// A titled horizontal row of cards with a "See All" when they run past the screen; nothing when there are no items.
 struct ItemShelf: View {
     let title: String
     let items: [Item]
     var style: CardStyle = .poster
     var destination: Shelf?
+    @State private var overflows = false
 
     var body: some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                SectionHeader(title: title, destination: destination)
+                SectionHeader(title: title, destination: overflows ? destination : nil)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: Metrics.cardSpacing) {
                         ForEach(items, id: \.ref) { ItemCard(item: $0, style: style, width: style.width) }
@@ -332,6 +333,7 @@ struct ItemShelf: View {
                 .contentMargins(.horizontal, Metrics.screenPadding, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollClipDisabled()
+                .onScrollGeometryChange(for: Bool.self) { $0.contentSize.width > $0.containerSize.width } action: { overflows = $1 }
             }
         }
     }

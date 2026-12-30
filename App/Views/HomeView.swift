@@ -85,6 +85,10 @@ private struct DownloadsRow: View {
                 Text("\(coming) on the way").font(.subheadline).foregroundStyle(Color.imbueSecondary)
                     .padding(.horizontal, Metrics.screenPadding)
             }
+            #if os(tvOS)
+            // "See All" is all there is to focus here, so the whole row leads to it.
+            .focusSection()
+            #endif
         } else {
             // Posters like every other row: a movie as itself, episodes as their show, newest first.
             let titles = library.movies.map { ($0.addedAt, $0.item) } + library.shows.map { ($0.addedAt, $0.series) }
