@@ -75,8 +75,8 @@ struct SettingsView: View {
 
 private struct Acknowledgements: View {
     private let notices: [(String, String, String)] = [
-        ("AetherEngine 7.80", "LGPL-3.0 with App Store exception", "https://github.com/superuser404notfound/AetherEngine/tree/7.80.0"),
-        ("FFmpeg (FFmpegBuild 4.1)", "LGPL-2.1-or-later, dynamically linked", "https://github.com/superuser404notfound/FFmpegBuild/tree/4.1.0"),
+        ("AetherEngine 8.0.0", "LGPL-3.0 with App Store exception", "https://github.com/superuser404notfound/AetherEngine/tree/8.0.0"),
+        ("FFmpeg (FFmpegBuild 4.5.0)", "LGPL-2.1-or-later, dynamically linked", "https://github.com/superuser404notfound/FFmpegBuild/tree/4.5.0"),
         ("dav1d", "BSD-2-Clause", "https://code.videolan.org/videolan/dav1d"),
         ("zimg", "WTFPL", "https://github.com/sekrit-twc/zimg"),
         ("libzvbi", "LGPL-2.0-or-later", "https://github.com/zapping-vbi/zvbi"),

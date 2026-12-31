@@ -32,7 +32,7 @@ the engine is not written here. [AetherEngine](https://github.com/superuser404no
 
 | target | minimum | why |
 | --- | --- | --- |
-| iOS / iPadOS | 18.0 | AetherEngine 7.80's floor |
+| iOS / iPadOS | 18.0 | above AetherEngine 8.0's floor of 17.4 |
 | tvOS | 18.0 | same |
 | macOS | 15.0 (phase 4+) | same |
 | truehd / dts:x heights | 26.0 | APAC encoding; engine falls back to the channel bridge on older os |

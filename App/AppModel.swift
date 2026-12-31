@@ -56,11 +56,7 @@ final class AppModel {
     #endif
 
     init() {
-        do {
-            player = try Player()
-        } catch {
-            fatalError("AetherEngine failed to start: \(error)")
-        }
+        player = Player()
         player.onProgress = { [weak self] item, position, client in
             self?.resumePoints.watched(item, to: position, account: client.session.accountID)
         }

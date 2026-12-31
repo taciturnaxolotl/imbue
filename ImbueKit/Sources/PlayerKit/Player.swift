@@ -100,8 +100,8 @@ public final class Player {
 
     public var isActive: Bool { item != nil }
 
-    public init() throws {
-        engine = try AetherEngine()
+    public init() {
+        engine = AetherEngine()
         engine.deactivatesAudioSessionOnStop = true
         engine.ownsSoftwareNowPlaying = true
         #if os(iOS)
