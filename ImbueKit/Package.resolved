@@ -1,13 +1,13 @@
 {
-  "originHash" : "962cdb57707f101f5fcbeba935f8b7d68b52850b06475a5ec343409549ea6d8f",
+  "originHash" : "814503a2ea3e3d13a3748872a12445825cc6d4c54c67d7c07b83cb2f2c334443",
   "pins" : [
     {
       "identity" : "aetherengine",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/superuser404notfound/AetherEngine",
       "state" : {
-        "revision" : "ce54e63fe1f8ac9b57044c18e47682ed03d74140",
-        "version" : "8.0.0"
+        "revision" : "ddfce11ee70606580a7e2987689367cb7fe36218",
+        "version" : "8.1.0"
       }
     },
     {
