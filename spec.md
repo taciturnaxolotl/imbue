@@ -183,6 +183,7 @@ targets jellyfin 10.9+ endpoint shapes, checked against the 12.x openapi spec.
 | stream | `GET /Videos/{id}/stream?static=true&mediaSourceId=` |
 | report | `POST /Sessions/Playing`, `/Sessions/Playing/Progress` (every 10 s and on pause / seek / track change), `/Sessions/Playing/Stopped` |
 | played | `POST` / `DELETE /UserPlayedItems/{id}` |
+| delete | `DELETE /Items/{id}`, offered when the item's `CanDelete` is true |
 | images | `GET /Items/{id}/Images/{type}?maxWidth=&tag=` |
 
 device profile: one direct-play profile with an empty container / codec list (jellyfin reads that as "anything"), every subtitle format as `Embed` plus text formats as `External`, `MaxStaticBitrate` unlimited. no transcoding profile in v1; a media source the server refuses to direct play is an error the user sees, not a silent transcode.

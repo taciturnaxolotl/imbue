@@ -121,6 +121,24 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(request.url?.query() == "code=123456")
     }
 
+    @Test func deletesOnlyTheItemAskedFor() async throws {
+        let urlSession = StubProtocol.session([
+            "GET /Items/m1": [(200, #"{"Id": "m1", "Name": "Sahara", "Type": "Movie", "CanDelete": true}"#)],
+            "GET /Items/s1": [(200, #"{"Id": "s1", "Name": "Pioneer One", "Type": "Series", "ChildCount": 1, "RecursiveItemCount": 6}"#)],
+            "DELETE /Items/m1": [(204, "")],
+            "DELETE /Items/m2": [(401, "")],
+        ])
+        let client = JellyfinClient(session: Session(server: server.address, serverName: "prattle", user: User(id: "u1", name: "kieran"),
+                                                     accessToken: "phone-token", device: device), urlSession: urlSession)
+        #expect(try await client.item("m1").canDelete == true)
+        let show = try await client.item("s1")
+        #expect(show.recursiveItemCount == 6 && show.canDelete == nil)
+        try await client.delete("m1")
+        let request = try #require(StubProtocol.lock.withLock { StubProtocol.requests.last })
+        #expect(request.httpMethod == "DELETE" && request.url?.path() == "/Items/m1")
+        await #expect(throws: JellyfinError.self) { try await client.delete("m2") }
+    }
+
     static func read(_ stream: InputStream) -> Data {
         stream.open()
         defer { stream.close() }

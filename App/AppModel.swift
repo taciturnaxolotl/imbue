@@ -319,6 +319,14 @@ final class AppModel {
         libraryRevision += 1
     }
 
+    /// Deletes an item from the server `client` is signed in to, then refreshes browse screens. Downloads of it stay.
+    func delete(_ item: Item, from client: JellyfinClient) async throws {
+        try await client.delete(item.id)
+        // Keeping up with a show after losing part of it would clear out the downloaded episodes.
+        downloads.keep(series: item.seriesID ?? item.id, false)
+        libraryRevision += 1
+    }
+
     /// Refetches every browse screen, for changes made somewhere else; offline, asks the server whether it is back.
     func refresh() {
         libraryRevision += 1

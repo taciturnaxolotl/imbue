@@ -35,6 +35,7 @@ private struct DetailContent: View {
     @State private var flags = FlagToggles()
     @State private var overscroll: CGFloat = 0
     @State private var barOpacity: Double = 0
+    @State private var confirmingDelete = false
 
     private var item: Item { flags.applied(to: model.resuming(detail.item)) }
 
@@ -77,8 +78,9 @@ private struct DetailContent: View {
             barOpacity = new.bar
         }
         .onChange(of: detail.item) { flags.settle(with: $1) }
-        .detailChrome(title: compactTitle, barOpacity: barOpacity, actions: actions + model.downloads.actions(for: item, episodes: detail.episodes),
+        .detailChrome(title: compactTitle, barOpacity: barOpacity, actions: menuActions,
                       webURL: model.isOffline ? nil : client.webURL(for: item))
+        .confirmsDeletion(of: item, isPresented: $confirmingDelete)
     }
 
     @ViewBuilder private var episodes: some View {
@@ -113,6 +115,11 @@ private struct DetailContent: View {
             })
         }
         return actions
+    }
+
+    private var menuActions: [DetailAction] {
+        let delete = model.isOffline ? nil : DetailAction.deleteFromServer(item) { confirmingDelete = true }
+        return actions + model.downloads.actions(for: item, episodes: detail.episodes) + [delete].compactMap { $0 }
     }
 
     /// "Captain Marvel (2019)", or the episode's own name.

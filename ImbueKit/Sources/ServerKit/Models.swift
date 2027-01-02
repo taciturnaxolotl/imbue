@@ -115,6 +115,8 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     public var officialRating: String?
     public var collectionType: CollectionType?
     public var childCount: Int?
+    /// Everything under it, such as a show's episodes across its seasons; only known once the full item is fetched.
+    public var recursiveItemCount: Int?
     public var seriesID: String?
     public var seriesName: String?
     public var seasonID: String?
@@ -134,6 +136,8 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
     public var userData: UserData?
     public var mediaSources: [MediaSource]?
     public var remoteTrailers: [MediaURL]?
+    /// Whether the signed-in user may delete it from the server; only known once the full item is fetched.
+    public var canDelete: Bool?
 
     /// A stub that names an item before it's fetched, e.g. to navigate to an episode's series.
     public init(id: String, name: String, type: Kind, serverID: String? = nil) {

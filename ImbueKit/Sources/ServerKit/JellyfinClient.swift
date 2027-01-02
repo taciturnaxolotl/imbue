@@ -318,6 +318,11 @@ public struct JellyfinClient: Sendable {
         try await transport.send(on ? "POST" : "DELETE", "\(flag.path)/\(id)", query: ["userId": session.user.id])
     }
 
+    /// Deletes the item and its files from the server, for everyone.
+    public func delete(_ id: Item.ID) async throws {
+        try await transport.send("DELETE", "Items/\(id)")
+    }
+
     // MARK: urls
 
     /// Image urls are unauthenticated on Jellyfin, so they can go straight into `AsyncImage`.
