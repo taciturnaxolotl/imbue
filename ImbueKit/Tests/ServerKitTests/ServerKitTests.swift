@@ -227,7 +227,8 @@ import Testing
         #expect(Self.item(nil).isUnwatched)
         #expect(!Self.item(UserData(played: true)).isUnwatched)
         #expect(Self.item(UserData(unplayedItemCount: 3), type: .series).isUnwatched)
-        #expect(!Self.item(UserData(playedPercentage: 30, unplayedItemCount: 3), type: .series).isUnwatched)
+        #expect(Self.item(UserData(playedPercentage: 30, unplayedItemCount: 3), type: .series).isUnwatched)
+        #expect(!Self.item(UserData(unplayedItemCount: 0, played: true), type: .series).isUnwatched)
         #expect(!Self.item(nil, type: .boxSet).isUnwatched)
     }
 

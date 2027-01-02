@@ -162,9 +162,9 @@ public struct Item: Codable, Sendable, Hashable, Identifiable {
         return runtime - position
     }
 
-    /// Never started: no resume point and not played, or for a show, unplayed episodes and none begun.
+    /// Never started: no resume point and not played; for a show or season, any episode still unplayed.
     public var isUnwatched: Bool {
-        if type == .series || type == .season { return (userData?.unplayedItemCount ?? 0) > 0 && userData?.playedPercentage == nil }
+        if type == .series || type == .season { return (userData?.unplayedItemCount ?? 0) > 0 }
         return type.isPlayable && userData?.played != true && userData?.resumePosition == nil
     }
 
