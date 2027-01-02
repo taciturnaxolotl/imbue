@@ -79,7 +79,10 @@ struct LiveServerTests {
         let views = try await client.views()
         let library = try #require(views.first { $0.collectionType == .movies })
         let movies = try await client.items(ItemQuery(parentID: library.id, types: [.movie], recursive: true, limit: 1))
-        #expect(try await client.latest(in: library).count == min(movies.totalRecordCount, 20), "watched movies belong in Latest too")
+        let latest = try await client.latest(in: library)
+        #expect(latest.count == min(movies.totalRecordCount, 20), "watched movies belong in Latest too")
+        let watched = latest.map { $0.userData?.played == true }
+        #expect(watched == watched.filter { !$0 } + watched.filter { $0 }, "unwatched movies lead")
 
         _ = try await client.home()
 

@@ -171,11 +171,13 @@ public struct JellyfinClient: Sendable {
         try await list("Shows/NextUp", ["limit": String(limit), "seriesId": seriesID])
     }
 
-    /// A library's newest titles, watched or not; `Items/Latest` hides watched ones by default.
+    /// A library's newest titles, those with something left to watch first; `Items/Latest` hides watched ones by default.
     public func latest(in library: Item, limit: Int = 20) async throws -> [Item] {
-        try await items(ItemQuery(parentID: library.id, types: [.movie, .series, .video], recursive: true,
-                                  sort: library.collectionType == .tvShows ? .contentAdded : .dateAdded,
-                                  descending: true, limit: limit)).items
+        let newest = try await items(ItemQuery(parentID: library.id, types: [.movie, .series, .video], recursive: true,
+                                               sort: library.collectionType == .tvShows ? .contentAdded : .dateAdded,
+                                               descending: true, limit: limit)).items
+        // Sorted here, as the server would fill the whole row with unwatched titles.
+        return newest.filter { $0.userData?.played != true } + newest.filter { $0.userData?.played == true }
     }
 
     public func favorites(limit: Int = 100) async throws -> [Item] {
